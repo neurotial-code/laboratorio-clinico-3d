@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Simulador 3D de les pràctiques de laboratori clínic i biomèdic, amb reptes d’ampliació.">
+  <meta name="theme-color" content="#142727">
+  <title>Laboratori clínic 3D</title>
+  <link rel="stylesheet" href="lab.css?v=6">
+  <script defer src="i18n-es.js?v=4"></script>
+  <script defer src="i18n.js?v=2"></script>
+  <script defer src="three.min.js"></script>
+  <script defer src="lab-room.js?v=5"></script>
+  <script defer src="centrifuge-model.js?v=5"></script>
+  <script defer src="lab-audio.js?v=7"></script>
+  <script defer src="pipette-3d.js?v=8"></script>
+  <script defer src="stations-precision.js?v=6"></script>
+  <script defer src="stations-analysis.js?v=6"></script>
+  <script defer src="stations-services.js?v=6"></script>
+  <script defer src="free-lab.js?v=10"></script>
+  <script defer src="scene.js?v=8"></script>
+  <script defer src="dossier.js"></script>
+  <script defer src="practiques-a.js"></script>
+  <script defer src="practiques-b.js?v=2"></script>
+  <script defer src="equipment.js"></script>
+  <script defer src="ampliacio.js"></script>
+  <script defer src="lab.js?v=10"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><div class="logo" aria-hidden="true">⌬</div><div><h1>Laboratori clínic <span>3D</span></h1><p>Simulador de pràctiques</p></div></div>
+    <div class="progress-label"><span id="total-label">0 de 32 pràctiques</span><progress id="total" max="32" value="0" aria-label="Progrés total"></progress></div>
+    <div class="top-actions">
+      <button id="guided-mode" class="top-button" type="button" aria-pressed="false">Guia en 3D</button>
+      <button id="mode" class="top-button" type="button" aria-pressed="false">Exploració lliure</button>
+      <button id="notebook" class="top-button" type="button">Quadern</button>
+      <button id="lang" class="top-button" type="button" data-no-translate>CA</button>
+      <button id="help" class="top-button" type="button" aria-label="Ajuda">?</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="syllabus" aria-label="Pràctiques">
+      <div class="side-head"><h2>Pràctiques</h2><span class="count" id="practice-count">32</span></div>
+      <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Cerca una pràctica" aria-label="Cerca una pràctica"></label>
+      <nav id="practices" class="practices" aria-label="Llista de pràctiques"></nav>
+      <div class="side-foot"><button id="assessment" type="button" class="text-button">Autoavaluació</button></div>
+    </aside>
+    <label class="mobile-practice">Pràctica <select id="mobile-practice"></select></label>
+    <section class="view" aria-label="Vista tridimensional">
+      <div class="viewport" id="viewport">
+        <canvas id="scene" tabindex="0" aria-label="Laboratori tridimensional interactiu"></canvas>
+        <div class="view-top"><span class="view-label"><i></i><span id="view-label">Vista general</span></span><button id="fullscreen" class="view-button" type="button" aria-label="Pantalla completa" title="Pantalla completa">⛶</button></div>
+        <div id="markers" class="markers" aria-label="Objectes interactius"></div>
+        <div id="scene-error" class="scene-error" hidden><strong>La vista 3D no s’ha pogut carregar.</strong><p>Els controls d’equip i la guia són disponibles al tauler.</p></div>
+        <div class="free-overlay" id="free-overlay" hidden>
+          <div class="free-tools">
+            <button type="button" class="view-button" id="free-lock">Captura el ratolí</button>
+            <button type="button" class="view-button" id="free-equipment" aria-expanded="false">Tauler d’equip</button>
+            <button type="button" class="view-button" id="free-home">Torna a la poiata</button>
+            <button type="button" class="view-button" id="free-sound" aria-pressed="false" hidden>So</button>
+          </div>
+          <aside id="guide-3d" class="guide-3d" aria-label="Pas guiat" hidden></aside>
+          <div id="free-crosshair" class="free-crosshair" hidden aria-hidden="true"></div>
+          <div class="free-prompt"><strong id="free-target"></strong><span id="free-action"></span></div>
+          <div class="free-notice" id="free-notice" role="status" hidden></div>
+          <div class="free-hand" id="free-hand-tools" hidden>
+            <strong id="free-hand"></strong>
+            <button type="button" class="view-button" id="free-minus" aria-label="Redueix el volum">−</button>
+            <button type="button" class="view-button" id="free-plus" aria-label="Augmenta el volum">+</button>
+            <button type="button" class="view-button" id="free-eject" title="Expulsa la punta al contenidor (F)">Expulsa (F)</button>
+            <button type="button" class="view-button" id="free-mix">Mescla</button>
+            <button type="button" class="view-button" id="free-release">Torna (Q)</button>
+          </div>
+          <div class="free-pad" aria-label="Controls de moviment">
+            <button type="button" data-walk="KeyW" aria-label="Endavant">↑</button>
+            <button type="button" data-walk="KeyA" aria-label="Esquerra">←</button>
+            <button type="button" data-walk="KeyS" aria-label="Enrere">↓</button>
+            <button type="button" data-walk="KeyD" aria-label="Dreta">→</button>
+          </div>
+        </div>
+        <aside class="scope-live" id="scope-live" aria-label="Ocular del microscopi" hidden>
+          <div class="scope-live-head"><strong>Ocular</strong><button id="scope-hide" type="button" aria-label="Tanca l’ocular">×</button></div>
+          <canvas id="scope-live-canvas" width="440" height="440" aria-label="Camp del microscopi en directe"></canvas>
+          <span id="scope-live-reading"></span>
+        </aside>
+        <div class="view-bottom"><span id="scene-hint">Arrossega per girar · Roda o pessic per apropar</span><button id="photo" class="view-button" type="button" title="Desa una captura al quadern">Captura</button></div>
+      </div>
+      <nav class="zones" id="zones" aria-label="Zones del laboratori"></nav>
+    </section>
+    <aside class="console" aria-label="Tauler de pràctica">
+      <div class="tabs" role="group" aria-label="Vistes del tauler">
+        <button data-tab="guide" type="button">Guia</button>
+        <button data-tab="equipment" type="button">Equip</button>
+        <button data-tab="inventory" type="button">Inventari <span id="stock-count"></span></button>
+      </div>
+      <div class="panel" id="panel"></div>
+      <div class="panel-foot"><button id="source" class="text-button" type="button">Consulta el dossier</button><button id="restart" class="text-button" type="button">Reinicia la pràctica</button></div>
+    </aside>
+  </main>
+  <dialog id="modal"><div class="dialog-head"><h2 id="modal-title"></h2><button id="modal-close" type="button" aria-label="Tanca">×</button></div><div id="modal-body" class="dialog-body"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
