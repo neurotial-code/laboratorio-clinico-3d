@@ -237,12 +237,13 @@ window.createLaboratory = (canvas, options = {}) => {
     const g=tool(id,x,0,z,1.47),w=fridge?1.71:1.26,h=fridge?2.91:2.16,d=fridge?1.34:1.03,mat=fridge?m.white:m.teal;
     for(const i of [-1,1])box(g,i*(w-.10)/2,h/2,0,.1,h,d,mat);
     box(g,0,h/2,-d/2,w,h,.10,mat);
+    const inner=grp(g,0,0,0);inner.visible=false;   // contingut: només es dibuixa amb la porta oberta
     for(let i=0;i<=5;i++){
       const y=.12+i*(h-.17)/5;box(g,0,y,0,w,.065,d,fridge?m.cyan:m.panel);
       if(i===5)break;
-      for(let j=0;j<4;j++)bottle(g,-w*.31+j*w*.2,y+.04,-d*.22,.64+(j%2)*.12,palette[(i+j)%6]);
-      rack(g,-w*.08,y+.04,d*.25,fridge?6:5,m.blue);
-      box(g,w*.35,y+.10,d*.24,.25,.13,.23,m.white);
+      for(let j=0;j<4;j++)bottle(inner,-w*.31+j*w*.2,y+.04,-d*.22,.64+(j%2)*.12,palette[(i+j)%6]);
+      rack(inner,-w*.08,y+.04,d*.25,fridge?6:5,m.blue);
+      box(inner,w*.35,y+.10,d*.24,.25,.13,.23,m.white);
     }
     const door=grp(g,-w/2,0,d/2);
     box(door,w/2,h*.46,.05,w,h*.90,.104,mat);box(door,w/2,h*.46,.108,w*.87,h*.80,.022,fridge?m.white:m.panel);
@@ -256,7 +257,7 @@ window.createLaboratory = (canvas, options = {}) => {
       box(door,w*.88,h*.49,.14,.05,.37,.09,m.steel);
       sign(g,'MATERIAL',0,h-.065,d/2+.013,w*.65,.13);
     }
-    hinges[id]={door,axis:'y',value:0,open:-1.58};
+    hinges[id]={door,axis:'y',value:0,open:-1.58,inner};
   }
   cabinet('fridge',5.28,-3.05,true);cabinet('storage',-5.77,-.7,false);
   const sink=tool('sink',-5.05,.96,-3.08,.38);
@@ -535,7 +536,8 @@ window.createLaboratory = (canvas, options = {}) => {
     const levelChanged=next.level&&next.level!==cfg.level&&LEVELS[next.level];
     if(levelChanged) Object.assign(cfg,LEVELS[next.level],{scale:1});
     Object.assign(cfg,next);
-    if(levelChanged) autoScale=1;
+    if(levelChanged||next.auto===false) autoScale=1;
+    if(levelChanged||'auto' in next) {stat.cpu=false;stat.check=0;}
     aoOn=Boolean(cfg.ao);
     sun.castShadow=cfg.shadow>0;
     if(cfg.shadow>0&&sun.shadow.mapSize.x!==cfg.shadow) {sun.shadow.mapSize.set(cfg.shadow,cfg.shadow);sun.shadow.map?.dispose();sun.shadow.map=null;}
@@ -558,12 +560,14 @@ window.createLaboratory = (canvas, options = {}) => {
       if(walkingNow&&cfg.auto&&!document.hidden) {
         const goal=Math.min(cfg.fps||60,60);
         if(stat.fps<goal*.6){stat.slow++;stat.fast=0;} else if(stat.fps>goal*.92){stat.fast++;stat.slow=0;} else stat.slow=stat.fast=0;
-        if(stat.slow>=2&&autoScale>.5) {autoScale=Math.max(.5,autoScale*.85);stat.slow=0;resize();}
+        // Si baixar la resolució no dona fotogrames (el límit és la CPU, no la gràfica), es desfà i no s'hi insisteix.
+        if(stat.check&&--stat.check===0&&stat.fps<stat.before*1.12) {autoScale=stat.prev;stat.cpu=true;stat.slow=0;resize();}
+        if(stat.slow>=2&&autoScale>.5&&!stat.cpu&&!stat.check) {stat.before=stat.fps;stat.prev=autoScale;autoScale=Math.max(.5,autoScale*.85);stat.slow=0;stat.check=2;resize();}
         if(stat.fast>=6&&autoScale<1) {autoScale=Math.min(1,autoScale*1.1);stat.fast=0;resize();}
       }
     }
     const workStart=performance.now();
-    for(const x of Object.values(hinges)){const dest=x.position?x.door.position:x.door.rotation;dest[x.axis]+=(x.value-dest[x.axis])*.19;}
+    for(const x of Object.values(hinges)){const dest=x.position?x.door.position:x.door.rotation;dest[x.axis]+=(x.value-dest[x.axis])*.19;if(x.inner)x.inner.visible=Math.abs(x.value)>.001||Math.abs(dest[x.axis])>.004;}
     water.visible=now<waterUntil||Boolean(options.stationDevice?.('sink').water); if(now<rotorUntil)rotor.rotation.y+=.57;
     const walking=free.active();
     if(walking!==wasWalking) {decor.setWalk(walking);wasWalking=walking;}
