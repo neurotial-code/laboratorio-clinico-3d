@@ -18,13 +18,13 @@ window.makeLabAnalysisStations = (ctx) => {
   const bufferSeat=cyl(bufferDock,0,.002,0,.097,.016,rubber);
   stationPart(bufferSeat,'dock','Porta mostres');
   const phVessels=[
-    {id:'ph-cal-7',name:'Patró pH 7,00',label:'7,00',standard:'7,00',color:0x79a8c9,x:-1.35,z:.85},
-    {id:'ph-cal-4',name:'Patró pH 4,01',label:'4,01',standard:'4,01',color:0xd9a74b,x:-1.18,z:.69},
-    {id:'ph-fosfat',name:'Tampó fosfat',label:'FOSFAT',solution:'Tampó fosfat',color:0xa2c5ca,x:-.94,z:.76},
-    {id:'ph-water',name:'Aigua destil·lada',label:'H₂O',solution:'Aigua destil·lada',color:0xe1e4d7,x:-.79,z:.76},
-    {id:'ph-diluted',name:'Tampó diluït',label:'DILUÏT',solution:'Tampó diluït',color:0xadcec0,x:-.62,z:.76},
-    {id:'ph-tae',name:'Tampó TAE',label:'TAE',solution:'TAE',color:0x90b4c3,x:-.45,z:.76},
-    {id:'ph-control',name:'Control de pH 6,00',label:'CTRL 6',solution:'Tampó fosfat',control:true,color:0xdfd5bd,x:-.31,z:.75}
+    {id:'ph-cal-7',name:'Patró pH 7,00',label:'7,00',standard:'7,00',color:0x79a8c9,x:-1.43,z:0.42},
+    {id:'ph-cal-4',name:'Patró pH 4,01',label:'4,01',standard:'4,01',color:0xd9a74b,x:-1.31,z:0.42},
+    {id:'ph-fosfat',name:'Tampó fosfat',label:'FOSFAT',solution:'Tampó fosfat',color:0xa2c5ca,x:-1.19,z:0.42},
+    {id:'ph-water',name:'Aigua destil·lada',label:'H₂O',solution:'Aigua destil·lada',color:0xe1e4d7,x:-1.47,z:0.74},
+    {id:'ph-diluted',name:'Tampó diluït',label:'DILUÏT',solution:'Tampó diluït',color:0xadcec0,x:-1.35,z:0.74},
+    {id:'ph-tae',name:'Tampó TAE',label:'TAE',solution:'TAE',color:0x90b4c3,x:-1.23,z:0.74},
+    {id:'ph-control',name:'Control de pH 6,00',label:'CTRL 6',solution:'Tampó fosfat',control:true,color:0xdfd5bd,x:-1.55,z:0.42}
   ];
   for(const sample of phVessels) {
     const {id,name,color,x,z,standard,solution,label,control}=sample;
@@ -133,7 +133,7 @@ window.makeLabAnalysisStations = (ctx) => {
   for(let i=0;i<specSlides.length;i++) {
     const {id,name,isBlank,dye,color,label}=specSlides[i];
     const liquid=liquidMat(color);
-    addItem({id,name,type:'cuvette',isBlank,dye,at:[1.28+i*.108,.96,.754],r:.043,height:.148,build(body){
+    addItem({id,name,type:'cuvette',isBlank,dye,at:[isBlank?1.50:1.10+(i-1)*.10,1.408,.40],r:.043,height:.148,build(body){
       box(body,0,.073,0,.061,.145,.055,clear);
       box(body,0,.062,0,.049,.112,.043,liquid);
       box(body,0,.012,0,.064,.022,.059,enamel);
@@ -259,7 +259,9 @@ window.makeLabAnalysisStations = (ctx) => {
       api.note(api.open()?'Tapa oberta. Pots manipular el gel.':'Tapa tancada.');
       return;
     }
-    if(key==='dock'||(!key&&api.held)) {
+    // Con un gel o un molde en la mano, cualquier clic en la cubeta (también sobre los pocillos) es para colocarlo.
+    const gelInHand=api.held&&(api.held.type==='gel-cassette'||api.held.id==='gel-sample');
+    if(key==='dock'||(!key&&api.held)||(gelInHand&&key?.startsWith('well-'))) {
       if(!api.open()) {api.note('Obre la tapa de la cubeta.');return;}
       if(!api.held) {
         if(api.mounted('gel')) api.unmount('gel');
@@ -267,7 +269,7 @@ window.makeLabAnalysisStations = (ctx) => {
         return;
       }
       if(api.held.type!=='gel-cassette'&&api.held.id!=='gel-sample') {api.note('Col·loca un gel o el seu motlle a la cubeta.');return;}
-      if(api.mounted('gel')) {api.note('Retira primer el gel anterior.');return;}
+      if(api.mounted('gel')) api.restore('gel'); // intercanvi: el que hi havia torna al seu lloc
       if(api.mount('gel',gelMount)===false) return;
       api.done('Col·locar gel','Gel o motlle instal·lat a la cubeta.');
       return;
@@ -330,7 +332,7 @@ window.makeLabAnalysisStations = (ctx) => {
       gelDots(api.value,false);
     },handle(key,api){
       if(key==='prepare'||key==='pour') {
-        if(!api.open()||!api.mounted('gel')) {api.note('Obre la cubeta i col·loca-hi el motlle abans de preparar el gel.');return;}
+        if(!api.open()||api.mounted('gel')?.type!=='gel-cassette') {api.note('Obre la cubeta i col·loca-hi el motlle abans de preparar el gel.');return;}
         if(key==='prepare') api.done('Preparar motlle','Motlle i pinta preparats.');
         else api.done('Abocar gel','Gel virtual abocat al motlle.');
         return;

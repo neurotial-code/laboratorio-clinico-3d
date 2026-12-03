@@ -72,7 +72,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     updateLiquid(obj);
     return obj;
   }
-  vessel('water','Vas d’aigua',-1.11,.96,.91,.095,.25,16000,'water',13000);
+  vessel('water','Vas d’aigua',-1.48,.96,.95,.095,.25,16000,'water',13000);
   vessel('blue','Colorant blau',-.78,.96,.94,.068,.20,6500,'blue',5000);
   vessel('red','Colorant vermell',-.54,.96,.94,.068,.20,6500,'red',5000);
   vessel('mix','Vas de mescla',-.26,.96,.94,.093,.23,12000);
@@ -81,7 +81,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   vessel('store','Vas net de l’armari',-5.39,1.34,-.36,.083,.19,12000,null,0,'storage');
   vessel('cold','Simulant refrigerat',5.81,.68,-2.56,.062,.16,4500,'plasma',3100,'fridge');
   vessel('edta','Tub de sang simulada amb EDTA',5.81,1.28,-2.56,.055,.20,5000,'red',4200,'fridge');
-  const gelSample = item('gel-sample','Gel d’agarosa en TAE','kit',2.24,.96,.93,.12,.08);
+  const gelSample = item('gel-sample','Gel d’agarosa en TAE','kit',2.34,.96,.75,.12,.08);
   gelSample.source='fridge';
   gelSample.home.set(5.76,1.80,-2.56);
   box(gelSample.body,0,.022,0,.21,.044,.16,glass);
@@ -182,6 +182,16 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
         setHeld(object);
         return object;
       },
+      // Torna un objecte instal·lat al seu lloc d'origen sense passar per la mà (p. ex. un residu de demostració ja descartat).
+      restore(slot) {
+        const object=mounted(slot);
+        if(!object) return null;
+        world.attach(object.body);
+        delete object.installation;
+        object.body.position.copy(object.rest);
+        object.body.rotation.set(0,0,0);
+        return object;
+      },
       note:options.onFreeNotice,
       display:text=>options.onStationDisplay(id,text),
       run:action=>options.onStationRun(id,action),
@@ -195,6 +205,9 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     const station=stations[id];
     if(!station) return false;
     if(!part) {
+      // Amb un objecte a la mà, clicar el cos de l'equip el deixa a la seva zona de càrrega.
+      const dropZone={tray:'load',hood:'work',mannequin:'fit',balance:'pan',microscope:'stage',spec:'slot',ph:'dock',gel:'dock',autoclave:'bay',sink:'rinse-area'}[id];
+      if(held&&dropZone) {station.handle(dropZone,stationAPI(id));return true;}
       options.onFreeNotice('Fes servir els comandaments i les zones de càrrega de l’equip.');
       return true;
     }
@@ -303,7 +316,14 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     ray.far=2.24;
     const eligible=samples.filter(o=>o.body.visible && o.slot == null && !o.installation && o!==held && (!o.source||o.rest.distanceTo(o.home)>.025||options.isOpen(o.source)));
     const activeInstrument=held?.kind==='pipette'?held:null;
-    const hit=ray.intersectObjects([...eligible.map(o=>o.body),...roots,...(activeInstrument?[activeInstrument.body]:[])],true).find(intersection=>{
+    const hits=ray.intersectObjects([...eligible.map(o=>o.body),...roots,...(activeInstrument?[activeInstrument.body]:[])],true);
+    // Una tapa de vidrio no tapa los mandos que se ven a través de ella (p. ej. MOTLLE/GEL/BANDES detrás de la tapa de la cubeta).
+    const partOf=o=>{for(let n=o;n;n=n.parent) if(n.userData.stationPart) return n.userData.stationPart;return null;};
+    const seeThrough=(x,k)=>{const mat=x.object.material;return partOf(x.object)?.key==='lid'&&mat?.transparent&&(mat.opacity??1)<.6&&hits.slice(k+1,k+6).some(y=>{for(let n=y.object;n;n=n.parent) if(n.userData.stationButton) return n.userData.stationPart?.key!=='lid';return false;});};
+    const hit=hits.find((intersection,k)=>{
+      if(seeThrough(intersection,k)) return false;
+      // Una malla oculta (p. ej. una pieza que solo se muestra en otro estado) no debe captar el clic.
+      for(let node=intersection.object;node;node=node.parent) if(node.visible===false) return false;
       let physicalControl=false;
       for(let node=intersection.object;node;node=node.parent) {
         physicalControl ||= Boolean(node.userData.pipetteControl);
@@ -1011,12 +1031,36 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     if(!anchor) return;
     const offsets = (stations[id]||target?.kind==='pipette'||id==='tip-waste') ? [[0,1.32],[.56,1.32],[-.56,1.32],[0,1.68],[0,2.14],[1.32,0],[-1.32,0],[0,-1.32]] :
       (transfer?[1.68,1.98,1.32]:[1.32,1.68,1.98]).flatMap(d=>[[0,d],[d,0],[-d,0],[0,-d],[d*.7,d*.7],[-d*.7,d*.7]]);
+    // El maniquí té els comandaments al frontal (+z): mira'ls des de davant en lloc de quedar darrere del model.
+    // La cabina té el tauler (FLUX, LLUM, UV, NETEJA) a dalt: cal recular perquè hi càpiguen el tauler i la zona de treball.
+    const views={
+      mannequin:{at:new T.Vector3(.34,.06,.52),near:[[0,.95],[0,.8],[0,.68],[.45,.8],[-.45,.8]],eye:1.62,look:.12},
+      hood:{at:new T.Vector3(0,.55,.6),near:[[0,1.3],[0,1.15],[0,1.0]],eye:1.78,look:-.05,shift:-.3}
+    };
+    if(views[id]) {
+      const view=views[id];
+      const front=tools[id].position.clone().add(view.at);
+      const near=view.near.find(([x,z])=>!blocked(front.x+x,front.z+z));
+      if(near) {
+        position.set(front.x+near[0],view.eye,front.z+near[1]);
+        yaw=Math.atan2(-(front.x-position.x),-(front.z-position.z));
+        pitch=Math.atan2(front.y+view.look-position.y,Math.hypot(front.x-position.x,front.z-position.z));
+        // shift: desplaza la cámara sin girarla para que los mandos queden a la derecha del panel de guía.
+        if(view.shift&&!blocked(position.x+view.shift*Math.cos(yaw),position.z-view.shift*Math.sin(yaw))) {position.x+=view.shift*Math.cos(yaw);position.z-=view.shift*Math.sin(yaw);}
+        aim.set(0,0);
+        updateCamera();
+        return;
+      }
+    }
     const offset=offsets.find(([x,z])=>!blocked(anchor.x+x,anchor.z+z));
     if(!offset) return;
     position.set(anchor.x+offset[0],id==='centrifuge'&&rotorSession?2.03:stations[id]?1.80:1.66,anchor.z+offset[1]);
     const dx=anchor.x-position.x, dz=anchor.z-position.z;
     yaw=Math.atan2(-dx,-dz);
     pitch=Math.atan2((transfer?.30:target?.height??tools[id].userData.head)*.55+anchor.y-position.y,Math.hypot(dx,dz));
+    // pH-metro: los vasos de patrón y muestra están a su izquierda; la cámara se desplaza sin girar para que entren en la vista.
+    const side={ph:-.35}[id];
+    if(side&&!blocked(position.x+side*Math.cos(yaw),position.z-side*Math.sin(yaw))) {position.x+=side*Math.cos(yaw);position.z-=side*Math.sin(yaw);}
     aim.set(0,0);
     updateCamera();
   }
@@ -1061,6 +1105,8 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   return {camera,active:()=>enabled,setActive,step:update,home:standardPose,lock,release,mix:inspectMix,adjustVolume,goTo,setGuide,
     ejectTip:()=>usePipetteControl('eject'),
     heldId:()=>held?.id,
+    installed:id=>Boolean(samples.find(o=>o.id===id)?.installation),
+    heldInfo:()=>held&&{id:held.id,volume:held.volume,charge:held.charge,tip:Boolean(held.tip)},
     pad(code,pressed){if(pressed)touchKeys.add(code);else touchKeys.delete(code);},
     pointerDown,pointerMove,pointerUp,
     wheel(e){if(!enabled)return false;adjustVolume(e.deltaY>0?-1:1,e.shiftKey);return true;}

@@ -55,7 +55,7 @@ window.makeLabServiceStations = ({
   const ovenLed=cyl(ovenPanel,.17,-.177,.036,.012,.015,green);
   ovenLed.rotation.x=Math.PI/2;
   shift('autoclave',[
-    ['water','AIGUA',.247,.426,.571,.17,.061],['bag','PAQUET',.457,.426,.571,.18,.061],
+    ['water','AIGUA',.247,.426,.571,.17,.061],['bag','PACKAGE',.457,.426,.571,.18,.061],
     ['121','121 °C',.247,.316,.571,.17,.061],['134','134 °C',.457,.316,.571,.17,.061],
     ['cycle','START',.352,.198,.570,.36,.067]
   ]);
@@ -167,7 +167,7 @@ window.makeLabServiceStations = ({
   ]);
   add({
     id:'hood-sterile-tray',name:'Gradeta de tubs preparats',type:'hood-load',
-    at:[-2.27,.964,-2.63],r:.095,height:.112,
+    at:[-2.03,.964,-2.63],r:.095,height:.112,
     build(body) {
       box(body,0,.014,0,.206,.028,.105,blue);
       for(const x of [-.064,0,.064]) {
@@ -222,6 +222,7 @@ window.makeLabServiceStations = ({
       if(!successful(api.run('Netejar'))) return;
       api.state.clean=true;
       hoodReady(api);
+      if(!api.mounted('work')&&!/Neteja, buida/i.test(api.guide?.verb||'')) api.note('Superfície interior netejada. Obre el vidre i col·loca la gradeta.');
       return;
     }
     if(key==='air'||key==='light') {
@@ -317,6 +318,8 @@ window.makeLabServiceStations = ({
       api.mount('work',workAnchor);
       return api.done('load',item.name+' a la safata de treball.');
     }
+    // Revisar, documentar o retolar demana un recipient real a la safata (abans n'hi havia prou amb el botó).
+    if(['inspect','observe','label'].includes(key)&&!api.mounted('work')) return api.note('Col·loca un recipient a la safata abans de revisar-lo o retolar-lo.');
     const marked={prepare:'Zona de treball preparada.',inspect:'Recipient i etiqueta revisats.',observe:'Material de la safata documentat.'};
     if(marked[key]) {
       trayRead(key==='prepare'?'ZONA PREPARADA':key==='inspect'?'ETIQUETA REVISADA':'OBSERVACIÓ ANOTADA');
@@ -389,11 +392,15 @@ window.makeLabServiceStations = ({
       else if(/punta/i.test(api.guide.verb||'')) api.value.type='Punta de pipeta';
     }
     api.value.bin=bin[1];
-    if(!api.guide&&held?.type!=='waste-sample') return api.note('Agafa un consumible de demostració abans de descartar-lo.');
+    // En mode guiat també cal portar el residu a la mà (excepte puntes i agulles, que ja són a la micropipeta o a la safata).
+    if(held?.type!=='waste-sample'&&!(api.guide&&/punxants|punta/i.test(api.guide.verb||''))) return api.note('Agafa un consumible de demostració abans de descartar-lo.');
     const outcome=api.run('Descartar');
     if(!successful(outcome)||!held||held.type!=='waste-sample') return;
     const slot='discard-'+held.id;
     api.mount(slot,wasteAnchors[key]);
+    // El residu es veu dins del contenidor un moment i després se'n reposa un de nou a la safata de demostració,
+    // perquè els passos de residus de les pràctiques següents sempre tinguin material per descartar.
+    setTimeout(()=>api.restore(slot),1600);
   }
 
   const mannequin=tools.mannequin;
@@ -430,7 +437,7 @@ window.makeLabServiceStations = ({
       const desired=api.guide?.setting;
       if(cases.includes(desired)) api.value.sample=desired;
       caseScreen(api.value.sample.toUpperCase());
-      return api.done('prepare','Maniquí virtual preparat per al cas '+api.value.sample.toLowerCase()+'.');
+      return api.done('prepare','Maniquí virtual preparat per al cas '+api.value.sample+'.');
     }
     if(key==='fit') {
       if(api.mounted('sample')) {

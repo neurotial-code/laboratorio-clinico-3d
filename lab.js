@@ -780,13 +780,13 @@
       return action('Aixeta','Obre l’aixeta a la pica per iniciar la preparació.');
     }
     if(s.tool==='waste') {
-      if(verb.includes('retirar les puntes')) return action('eject-tip','Amb la micropipeta a la mà, expulsa la punta al contenidor de la poiata.',{also:['Descartar']});
-      if(verb.includes('canvia una punta')) return action('change-tip','Expulsa la punta usada i munta una punta nova de la caixa.',{also:['Descartar']});
+      if(verb.includes('retirar les puntes')) return action('eject-tip','Agafa la P1000, munta-hi una punta i expulsa-la al contenidor de la poiata.',{also:['Descartar']});
+      if(verb.includes('canvia una punta')) return action('change-tip','Agafa la P1000 amb una punta, expulsa-la al contenidor i munta’n una de nova de la caixa.',{also:['Descartar']});
       return action('Descartar','Agafa un residu virtual i diposita’l al contenidor que li correspongui.');
     }
     if(s.tool==='mannequin') {
       const setting=verb.includes('nasal')||verb.includes('hisop')?'Nasal':verb.includes('faring')?'Faringi':verb.includes('cabell')?'Cabell':verb.includes('ungue')?'Ungles':verb.includes('pell')||verb.includes('escames')?'Pell':verb.includes('obert')?'Sistema obert':verb.includes('tancat')?'Sistema tancat':verb.includes('arter')?'Artèries':verb.includes('venes')?'Venes':verb.includes('miccio')?'Micció aïllada':null;
-      if(/recull|simula la presa/.test(verb)) return action('Simular recollida','Selecciona el cas adequat, identifica el punt amb PUNT i prem MOSTRA.',{setting});
+      if(/recull|simula la presa/.test(verb)) return action('Simular recollida','Selecciona el cas adequat, identifica el punt amb PUNT i prem SIMULA.',{setting});
       if(/distingeix|canvia|retira/.test(verb)) return action('case','Prem CAS per canviar el cas virtual.',{setting});
       if(/prepara/.test(verb)) return action('prepare','Prem PREPARA per configurar el maniquí del cas.',{setting});
       return action('Identificar punt','Selecciona el cas i clica el punt del model o prem PUNT.',{setting});
@@ -795,8 +795,8 @@
     if(/afor/.test(verb)) return action('Aforar','Ajusta el volum amb els botons mL i prem AFORA.');
     if(/dissol|mescla|afegeix|dilueix/.test(verb)) return action('Mesclar','Col·loca el recipient a la safata i prem MESCLA.');
     if(/filtr/.test(verb)) return action('Filtrar','Col·loca el recipient a la safata i prem FILTRA.');
-    if(/observ|llegeix|asseca|cristal/.test(verb)) return action('observe','Prem OBSERVA a la safata per documentar el material.');
-    if(/revis|calcul|identifi|inspecc|mesurar/.test(verb)) return action('inspect','Prem REVISA a la safata per comprovar el material.');
+    if(/observ|llegeix|asseca|cristal/.test(verb)) return action('observe','Col·loca el material a la safata i prem OBSERVA per documentar-lo.');
+    if(/revis|calcul|identifi|inspecc|mesurar/.test(verb)) return action('inspect','Col·loca el recipient a la safata i prem REVISA per comprovar-lo.');
     return action('prepare','Prem PREPARA al frontal de la safata de treball.');
   }
 
@@ -885,7 +885,18 @@
     if(task.type==='collect'&&held==='edta') {scene?.free.home();return;}
     let target=task.tool;
     if(task.type==='store'&&held!=='gel-sample') target='gel-sample';
-    if(task.actions?.includes('eject-tip')||task.actions?.includes('change-tip')) target='tip-waste';
+    if(task.actions?.includes('eject-tip')||task.actions?.includes('change-tip')) {
+      // Cal una micropipeta amb punta: primer la micropipeta, després la caixa de puntes i al final el contenidor.
+      const info=scene?.free.heldInfo?.();
+      const pipetteHeld=Boolean(window.labPipetteModels[held?.toUpperCase()]||held==='graduada');
+      target=!pipetteHeld?'p1000':!info?.tip&&stationEvidence.tipChange!==task.protocolKey?'tips':'tip-waste';
+      if(pipetteHeld&&!info?.tip&&stationEvidence.tipChange===task.protocolKey) target='tips';
+    }
+    // Pasos que piden llevar un objeto al equipo: primero acerca al objeto; con él en la mano, al equipo.
+    const loadFor={'hood-prep':'hood-sterile-tray','Preparar motlle':'gel-training','Col·locar gel':'gel-sample',program:task.tool==='autoclave'?'sterilization-package':null}[task.actions?.[0]];
+    if(task.type==='station'&&loadFor&&held!==loadFor&&!scene?.free.installed?.(loadFor)) target=loadFor;
+    // Cargar pocillos, correr o leer el gel exige tenerlo en la cubeta: si no está, primero el gel.
+    if(task.type==='station'&&task.tool==='gel'&&['Carregar pou','Fer la cursa','Observar bandes'].includes(task.actions?.[0])&&held!=='gel-sample'&&!scene?.free.installed?.('gel-sample')) target='gel-sample';
     if(task.tool==='pipette') {
       const pipetteHeld=Boolean(window.labPipetteModels[held?.toUpperCase()]||held==='graduada');
       target=task.type!=='transfer'?'p1000':pipetteHeld?(task.twoSamples&&transfers?'transfer-2':'transfer'):task.instrument.toLowerCase();
@@ -906,7 +917,7 @@
   }
 
   function onGuidedBenchCheck(event) {
-    if(mode==='guided3d' && handoff) return false;
+    if(mode==='guided3d' && handoff) {showFreeNotice('Pas completat. Prem SEGÜENT PAS (N) per continuar.');return false;}
     const task=guidedTask();
     if(task?.type==='tip') return event.action==='tip'&&checkGuideChoice(step());
     if(task?.type!=='transfer') return true;

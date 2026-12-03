@@ -294,6 +294,7 @@ window.createLaboratory = (canvas, options = {}) => {
   }
   function stationButton(id,key,label,x,y,z,width=.145,height=.072) {
     const button=stationPart(grp(tools[id],x,y,z),key,label);
+    button.userData.stationButton=true;
     box(button,0,0,0,width,height,.032,m.dark);
     sign(button,label,0,0,.017,width-.01,height-.011,true,104);
     return button;
@@ -374,7 +375,7 @@ window.createLaboratory = (canvas, options = {}) => {
   }
   draw(performance.now());
   return {
-    focus,highlight,project,free,audio,
+    focus,highlight,project,free,audio,room,
     pulse(id){highlight(id);pulseUntil=performance.now()+900;},
     act(id,effect){if(id==='centrifuge'&&effect==='spin')rotorUntil=performance.now()+1800;if(id==='sink'&&effect==='wash')waterUntil=performance.now()+1600;},
     setOpen(id,open) {

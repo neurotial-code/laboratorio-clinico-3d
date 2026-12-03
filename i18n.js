@@ -1,3 +1,13 @@
+// Solo pruebas: con ?testraf en la URL los fotogramas se generan con un temporizador (para pasadas automáticas con la ventana oculta).
+// Los temporizadores pasan por un Worker porque el navegador frena los de una página oculta hasta 1 por segundo o menos.
+if (/[?&]testraf(?![a-z])/.test(location.search)) (() => {
+  const w = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'], {type: 'text/javascript'})));
+  const cbs = new Map(), clear = window.clearTimeout.bind(window); let id = 1e6;
+  w.onmessage = e => { const f = cbs.get(e.data); if (f) { cbs.delete(e.data); f(); } };
+  window.setTimeout = (f, ms = 0, ...a) => { const i = ++id; cbs.set(i, () => typeof f === 'function' ? f(...a) : 0); w.postMessage([i, +ms || 0]); return i; };
+  window.clearTimeout = i => { cbs.delete(i); clear(i); };
+  window.requestAnimationFrame = cb => window.setTimeout(() => cb(performance.now()), 16);
+})();
 // Capa de idioma: los datos y la lógica del simulador siguen en catalán (los pasos guiados se validan
 // con esos textos); aquí solo se traduce lo que se muestra: DOM, atributos, rótulos 3D y lienzos.
 (() => {
@@ -15,7 +25,9 @@
   for (const [k,v] of Object.entries(dict)) if (v && k.trim() && k.trim() !== v.trim()) exact.set(k.trim(), v.trim());
   const frags = [...exact.keys()].filter(k => k.length >= 3).sort((a,b) => b.length - a.length);
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const rx = frags.length ? new RegExp('(?<![\\p{L}\\p{N}])(?:' + frags.map(esc).join('|') + ')(?![\\p{L}\\p{N}])','gu') : null;
+  const word = /[\p{L}\p{N}]/u;
+  const bound = f => (word.test(f[0]) ? '(?<![\\p{L}\\p{N}])' : '') + esc(f) + (word.test(f[f.length-1]) ? '(?![\\p{L}\\p{N}])' : '');
+  const rx = frags.length ? new RegExp(frags.map(bound).join('|'),'gu') : null;
   const cache = new Map();
 
   function t(text) {

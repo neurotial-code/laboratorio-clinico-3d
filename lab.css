@@ -182,3 +182,7 @@ dialog::backdrop{background:#10232095;backdrop-filter:blur(3px)}
 #free-sound[aria-pressed=true]{background:#e2fff4;border-color:#76c5ac;color:#075547}
 .guide-3d{background:#f9fdfbf4;border-color:#b9ccc6;box-shadow:0 12px 32px #0e242637}
 .free-notice{box-shadow:0 5px 16px #0e252740}
+/* Móvil: la guía 3D termina por encima de la cruceta táctil y el rótulo del objeto apuntado sube por encima de ella. */
+@media(max-width:580px){.guide-3d{max-height:calc(100% - 300px);font-size:.84rem;padding:8px}.guide-3d h3{font-size:.95rem}.guide-3d .choices label{padding:5px 8px}}
+@media(max-width:580px) and (pointer:coarse){.free-prompt{left:auto;right:10px;transform:none;bottom:110px;max-width:52%;font-size:.78rem}}
+@media(max-width:580px){.workspace.first-person{height:calc(100dvh - var(--top-h,112px))}}
