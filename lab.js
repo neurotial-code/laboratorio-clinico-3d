@@ -1048,6 +1048,27 @@
       button.addEventListener(type,()=>scene?.free.pad(button.dataset.walk,false));
     }
   });
+  // Calidad de imagen: normal → alta → 4K (se guarda y se recarga la vista; el progreso ya está guardado).
+  {
+    const levels=['normal','alta','4k'],labels={normal:'SD',alta:'HD','4k':'4K'};
+    const titles={normal:'Qualitat d’imatge: normal',alta:'Qualitat d’imatge: alta','4k':'Qualitat d’imatge: 4K'};
+    let now='alta';try{now=new URLSearchParams(location.search).get('calidad')||localStorage.getItem('lab3d-calidad')||'alta';}catch{}if(!levels.includes(now))now='alta';
+    const button=$('#quality'),tr=window.labT||String;
+    button.textContent=labels[now];button.title=button.ariaLabel=tr(titles[now]);
+    button.addEventListener('click',()=>{
+      const next=levels[(levels.indexOf(now)+1)%levels.length];
+      try{localStorage.setItem('lab3d-calidad',next);}catch{}
+      const url=new URL(location.href);url.searchParams.delete('calidad');location.replace(url);
+    });
+    $('#shot4k').addEventListener('click',()=>{
+      try {
+        const link=document.createElement('a');
+        link.href=scene.capture4k('image/png');link.download='laboratorio-3d-4k.png';
+        document.body.appendChild(link);link.click();link.remove();
+        toast('Imatge 4K descarregada.');
+      } catch {toast('No s’ha pogut generar la imatge 4K.');}
+    });
+  }
   $('#fullscreen').addEventListener('click',async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();

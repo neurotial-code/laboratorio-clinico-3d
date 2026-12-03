@@ -186,3 +186,5 @@ dialog::backdrop{background:#10232095;backdrop-filter:blur(3px)}
 @media(max-width:580px){.guide-3d{max-height:calc(100% - 300px);font-size:.84rem;padding:8px}.guide-3d h3{font-size:.95rem}.guide-3d .choices label{padding:5px 8px}}
 @media(max-width:580px) and (pointer:coarse){.free-prompt{left:auto;right:10px;transform:none;bottom:110px;max-width:52%;font-size:.78rem}}
 @media(max-width:580px){.workspace.first-person{height:calc(100dvh - var(--top-h,112px))}}
+
+.view-tools{display:flex;gap:6px;align-items:center}

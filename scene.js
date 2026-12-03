@@ -1,34 +1,56 @@
 window.createLaboratory = (canvas, options = {}) => {
   const T = window.THREE;
-  const renderer = new T.WebGLRenderer({canvas,antialias:true});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+  // Calidad de imagen: ?calidad=normal|alta|4k o localStorage «lab3d-calidad». «4k» dibuja a 3840 px de ancho aunque la ventana sea menor.
+  const quality=(()=>{let q='';try{q=new URLSearchParams(location.search).get('calidad')||localStorage.getItem('lab3d-calidad')||'';}catch{}return ['normal','alta','4k'].includes(q)?q:'alta';})();
+  const pixelRatio=()=>quality==='normal'?Math.min(devicePixelRatio,1.25):quality==='4k'?Math.min(3.2,Math.max(devicePixelRatio,3840/Math.max(1,canvas.clientWidth))):Math.min(devicePixelRatio,2);
+  const renderer = new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+  renderer.setPixelRatio(pixelRatio());
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = T.SRGBColorSpace;
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
   const room = new T.Scene();
-  room.background = new T.Color(0xdce9e7);
+  // Fondo de estudio: degradado suave (más claro en el centro) en lugar de un color plano.
+  room.background = (()=>{
+    const c=document.createElement('canvas');c.width=16;c.height=512;
+    const g=c.getContext('2d'),grad=g.createLinearGradient(0,0,0,512);
+    grad.addColorStop(0,'#c9d6d6');grad.addColorStop(.55,'#e6eeec');grad.addColorStop(1,'#cfd9d7');
+    g.fillStyle=grad;g.fillRect(0,0,16,512);
+    const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t;
+  })();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.1,100);
-  const ambient = new T.HemisphereLight(0xe4f0ff,0xb7af9e,1.08);
-  const sun = new T.DirectionalLight(0xfff3dd,2.02);
+  // Luz de laboratorio: cielo frío de fluorescentes, rebote cálido del suelo, luz principal suave y relleno de la ventana.
+  const ambient = new T.HemisphereLight(0xeef4ff,0xa89c86,.62);
+  const sun = new T.DirectionalLight(0xfff1dc,2.35);
   sun.position.set(-4.8,10,5.4); sun.castShadow = true;
-  Object.assign(sun.shadow.camera,{left:-11,right:11,top:11,bottom:-11,near:.5,far:30});
-  sun.shadow.mapSize.set(2048,2048); sun.shadow.normalBias = .017; sun.shadow.bias = -.00012;
-  const windowLight = new T.DirectionalLight(0xc9e6ff,.51);
+  Object.assign(sun.shadow.camera,{left:-8.2,right:8.2,top:8.2,bottom:-8.2,near:.5,far:30});
+  const shadowSize = quality==='normal'?2048:4096;
+  sun.shadow.mapSize.set(shadowSize,shadowSize); sun.shadow.normalBias = .012; sun.shadow.bias = -.00008; sun.shadow.radius = 3;
+  const windowLight = new T.DirectionalLight(0xc9e6ff,.62);
   windowLight.position.set(1,5,-7);
-  room.add(ambient,sun,windowLight);
+  const fill = new T.DirectionalLight(0xffeedd,.28);
+  fill.position.set(6,4,6);
+  room.add(ambient,sun,windowLight,fill);
   const audio = window.createLabAudio();
 
   function buildReflections() {
     const probe=new T.Scene();
-    probe.background=new T.Color(0x677c86);
+    probe.background=new T.Color(0x56666c);
     const panels=[];
+    const lightRows=[];
+    // Luminarias del techo en rejilla: dan los reflejos alargados típicos de un laboratorio.
+    for(let x=-4.5;x<=4.5;x+=3) for(const z of [-2.2,0,2.2]) lightRows.push([[x,4.2,z],1.3,.42,0xf7fbff,5.2]);
     for(const entry of [
-      [[-3.6,2.8,-1.5],4,2.2,0xdfebff,3.8],
-      [[2.3,4,.9],4.6,.7,0xf4fcff,4.1],
-      [[-.9,4,2.6],3.7,.64,0xefffff,3.4],
-      [[3,1.1,3],2,2.2,0xf5dfc2,1.4]
+      [[0,2.6,-6],8,2.6,0xd6ecff,3.2],
+      [[-6,2.2,0],5,2.4,0xb8c9c9,.9],
+      [[6,2.2,0],5,2.4,0xc7d2cf,.9],
+      [[0,2.2,6],8,2.4,0xc5cfcc,.8],
+      [[0,-2.4,0],10,8,0x9d927f,.55],
+      [[3,1.1,3],2,2.2,0xf5dfc2,1.4],
+      ...lightRows
     ]) {
       const [position,width,height,color,intensity]=entry;
       const geometry=new T.PlaneGeometry(width,height);
@@ -41,7 +63,7 @@ window.createLaboratory = (canvas, options = {}) => {
     }
     const generator=new T.PMREMGenerator(renderer);
     try {
-      room.environment=generator.fromScene(probe,.08,.15,18).texture;
+      room.environment=generator.fromScene(probe,.04,.1,22).texture;
     } catch (error) {
       console.warn('Reflexos del laboratori no disponibles.',error);
     } finally {
@@ -49,14 +71,14 @@ window.createLaboratory = (canvas, options = {}) => {
       panels.forEach(panel=>{panel.geometry.dispose();panel.material.dispose();});
     }
   }
-  const material = (color,props={}) => new T.MeshStandardMaterial({color,roughness:.5,...props});
+  const material = (color,props={}) => new T.MeshPhysicalMaterial({color,roughness:.5,...props});
   const m = {
     wall:material(0xd3e0de), side:material(0xc3d6d3), floor:material(0xc6d4d0), line:material(0xa6bbb7),
-    teal:material(0x235d61), panel:material(0x3b7273), dark:material(0x26373a),
-    steel:material(0xa2b9bc,{roughness:.26,metalness:.6}), white:material(0xf7f6ec),
-    blue:material(0x347993), cyan:material(0xa1d3d5), red:material(0xcb5a65), purple:material(0x80528d), amber:material(0xd38937),
-    green:material(0x4aa696), glass:material(0xc6f1ef,{transparent:true,opacity:.32,depthWrite:false,roughness:.08}),
-    skin:material(0xd99f86), bright:material(0xa7ddc9,{emissive:0x427b6f,emissiveIntensity:.8})
+    teal:material(0x2a5f63,{roughness:.42,clearcoat:.35,clearcoatRoughness:.3}), panel:material(0x33696c,{roughness:.42,clearcoat:.35,clearcoatRoughness:.3}), dark:material(0x26373a),
+    steel:material(0xb4c4c6,{roughness:.24,metalness:.92}), white:material(0xf3f2ea,{roughness:.36,clearcoat:.4,clearcoatRoughness:.28}),
+    blue:material(0x347993,{roughness:.34,clearcoat:.5,clearcoatRoughness:.2}), cyan:material(0xa1d3d5,{roughness:.3,clearcoat:.5}), red:material(0xcb5a65,{roughness:.34,clearcoat:.5}), purple:material(0x80528d,{roughness:.34,clearcoat:.5}), amber:material(0xd38937,{roughness:.34,clearcoat:.5}),
+    green:material(0x4aa696,{roughness:.34,clearcoat:.5}), glass:material(0xdff7f5,{transparent:true,opacity:.2,depthWrite:false,roughness:.03,ior:1.5,clearcoat:1,clearcoatRoughness:.02,specularIntensity:1,envMapIntensity:2.4,side:T.DoubleSide}),
+    skin:material(0xd99f86,{roughness:.62,sheen:.4,sheenColor:new T.Color(0xffd2c0),sheenRoughness:.6}), bright:material(0xa7ddc9,{emissive:0x427b6f,emissiveIntensity:.8})
   };
   const grp = (parent,x=0,y=0,z=0) => {
     const g = new T.Group(); g.position.set(x,y,z);parent.add(g);return g;
@@ -64,9 +86,36 @@ window.createLaboratory = (canvas, options = {}) => {
   const mesh = (g,geo,mat,x,y,z,shade=true) => {
     const o = new T.Mesh(geo,mat);o.position.set(x,y,z);g.add(o);o.castShadow=shade&&!mat.transparent;o.receiveShadow=!mat.transparent;return o;
   };
-  const box = (g,x,y,z,w,h,d,mat,shade) => mesh(g,new T.BoxGeometry(w,h,d),mat,x,y,z,shade);
-  const cyl = (g,x,y,z,r,h,mat,base=r) => mesh(g,new T.CylinderGeometry(r,base,h,20),mat,x,y,z);
-  const orb = (g,x,y,z,sx,sy,sz,mat) => {const o=mesh(g,new T.SphereGeometry(1,20,14),mat,x,y,z);o.scale.set(sx,sy,sz);return o;};
+  // Cajas con los cantos redondeados (radio de pocos mm): el borde atrapa la luz como una pieza fabricada de verdad.
+  const boxCache=new Map();
+  function roundedBox(w,h,d) {
+    const r=Math.min(.012,Math.min(w,h,d)*.2);
+    if(r<.002) return new T.BoxGeometry(w,h,d);
+    const key=w.toFixed(4)+','+h.toFixed(4)+','+d.toFixed(4);
+    if(boxCache.has(key)) return boxCache.get(key);
+    const g=new T.BoxGeometry(w,h,d,3,3,3),pos=g.attributes.position,nor=g.attributes.normal,uv=g.attributes.uv;
+    const half=[w/2,h/2,d/2],p=new T.Vector3(),inner=new T.Vector3(),n=new T.Vector3();
+    // Ejes que recorren u y v en cada cara de BoxGeometry (px,nx,py,ny,pz,nz).
+    const faceAxes=[[2,1],[2,1],[0,2],[0,2],[0,1],[0,1]];
+    const remapUv=(t,size)=>t<1e-4||t>1-1e-4?t:t<.5?r/size:1-r/size;
+    for(let i=0;i<pos.count;i++) {
+      const c=[pos.getX(i),pos.getY(i),pos.getZ(i)];
+      for(let a=0;a<3;a++) if(Math.abs(c[a])<half[a]-1e-6) c[a]=Math.sign(c[a])*(half[a]-r);
+      p.set(...c);
+      inner.set(...c.map((v,a)=>Math.max(-half[a]+r,Math.min(half[a]-r,v))));
+      n.subVectors(p,inner);
+      if(n.lengthSq()>1e-12) {n.normalize();p.copy(inner).addScaledVector(n,r);nor.setXYZ(i,n.x,n.y,n.z);}
+      pos.setXYZ(i,p.x,p.y,p.z);
+      const [au,av]=faceAxes[Math.floor(i/16)];
+      uv.setXY(i,remapUv(uv.getX(i),half[au]*2),remapUv(uv.getY(i),half[av]*2));
+    }
+    g.computeBoundingBox();g.computeBoundingSphere();
+    boxCache.set(key,g);
+    return g;
+  }
+  const box = (g,x,y,z,w,h,d,mat,shade) => mesh(g,roundedBox(w,h,d),mat,x,y,z,shade);
+  const cyl = (g,x,y,z,r,h,mat,base=r) => mesh(g,new T.CylinderGeometry(r,base,h,Math.max(r,base)>.05?48:Math.max(r,base)>.02?32:20),mat,x,y,z);
+  const orb = (g,x,y,z,sx,sy,sz,mat) => {const o=mesh(g,new T.SphereGeometry(1,40,28),mat,x,y,z);o.scale.set(sx,sy,sz);return o;};
   const dial = (g,x,y,z,r,d,mat) => {const o=cyl(g,x,y,z,r,d,mat);o.rotation.x=Math.PI/2;return o;};
   function rod(g,a,b,r,mat) {
     const p=new T.Vector3(...a),d=new T.Vector3(...b).sub(p);
@@ -302,10 +351,102 @@ window.createLaboratory = (canvas, options = {}) => {
   const stationContext={T,tools,m,grp,mesh,box,cyl,sign,material,stationButton,stationPart};
   const free = window.createFreeLab({canvas,T,room,tools,worktops,obstacles,options:{...options,onPipetteSound:kind=>audio.pipette(kind)},centrifuge3D,stationContext});
   canvas.addEventListener('contextmenu',e=>{if(free.active())e.preventDefault();});
+  // Oclusión ambiental en pantalla (SSAO propio, sin librerías externas): oscurece rincones, juntas y la base de los objetos.
+  // 1) profundidad a media resolución sin objetos transparentes, 2) AO a media resolución, 3) se multiplica sobre la imagen final.
+  const aoOn = quality!=='normal';
+  const quadCam = new T.OrthographicCamera(-1,1,1,-1,0,1), quadGeo = new T.PlaneGeometry(2,2);
+  const depthTarget = new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1),minFilter:T.NearestFilter,magFilter:T.NearestFilter});
+  const aoTarget = new T.WebGLRenderTarget(1,1,{minFilter:T.LinearFilter,magFilter:T.LinearFilter});
+  const depthOnly = new T.MeshBasicMaterial({colorWrite:false});
+  const kernel=[];
+  for(let i=0;i<16;i++){const v=new T.Vector3(Math.random()*2-1,Math.random()*2-1,Math.random()*.85+.15).normalize();const k=(i+1)/16;v.multiplyScalar((.15+.85*k*k)*(Math.random()*.4+.6));kernel.push(v);}
+  const aoMaterial = new T.ShaderMaterial({
+    uniforms:{tDepth:{value:depthTarget.depthTexture},proj:{value:new T.Matrix4()},projInv:{value:new T.Matrix4()},texel:{value:new T.Vector2()},radius:{value:.16},kernel:{value:kernel}},
+    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader:`varying vec2 vUv;uniform sampler2D tDepth;uniform mat4 proj,projInv;uniform vec2 texel;uniform float radius;uniform vec3 kernel[16];
+      vec3 viewPos(vec2 uv){float d=texture2D(tDepth,uv).x;vec4 c=projInv*vec4(uv*2.-1.,d*2.-1.,1.);return c.xyz/c.w;}
+      float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+      void main(){
+        float d=texture2D(tDepth,vUv).x; if(d>=.9999){gl_FragColor=vec4(1.);return;}
+        vec3 p=viewPos(vUv);
+        vec3 pr=viewPos(vUv+vec2(texel.x,0.)),pl=viewPos(vUv-vec2(texel.x,0.)),pu=viewPos(vUv+vec2(0.,texel.y)),pd=viewPos(vUv-vec2(0.,texel.y));
+        vec3 dx=abs(pr.z-p.z)<abs(p.z-pl.z)?pr-p:p-pl, dy=abs(pu.z-p.z)<abs(p.z-pd.z)?pu-p:p-pd;
+        vec3 n=normalize(cross(dx,dy));
+        vec2 cell=mod(floor(gl_FragCoord.xy),4.);float a=(cell.x*4.+cell.y+hash(cell)*.5)/16.*6.2831853;vec3 rv=vec3(cos(a),sin(a),0.);
+        vec3 t=normalize(rv-n*dot(rv,n)),b=cross(n,t);mat3 tbn=mat3(t,b,n);
+        float occ=0.,bias=.008+abs(p.z)*.006;
+        for(int i=0;i<16;i++){
+          vec3 s=p+tbn*kernel[i]*radius;
+          vec4 o=proj*vec4(s,1.);o.xy/=o.w;vec2 suv=o.xy*.5+.5;
+          if(suv.x<0.||suv.x>1.||suv.y<0.||suv.y>1.)continue;
+          float sz=viewPos(suv).z;
+          float range=smoothstep(0.,1.,radius/max(abs(p.z-sz),1e-4));
+          occ+=(sz>=s.z+bias?1.:0.)*range;
+        }
+        float ao=1.-occ/16.;
+        gl_FragColor=vec4(vec3(pow(ao,1.6)),1.);
+      }`,
+    depthTest:false,depthWrite:false
+  });
+  const aoScene=new T.Scene();aoScene.add(new T.Mesh(quadGeo,aoMaterial));
+  // Composición: desenfoque 4×4 del AO (anula el patrón de ruido 4×4), viñeta suave y multiplicación sobre lo ya dibujado.
+  const compose=new T.ShaderMaterial({
+    uniforms:{tAO:{value:aoTarget.texture},texel:{value:new T.Vector2()},strength:{value:.85}},
+    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader:`varying vec2 vUv;uniform sampler2D tAO;uniform vec2 texel;uniform float strength;
+      void main(){float s=0.;for(int x=0;x<4;x++)for(int y=0;y<4;y++)s+=texture2D(tAO,vUv+(vec2(float(x),float(y))-1.5)*texel).r;
+      float ao=mix(1.,s/16.,strength);
+      vec2 c=vUv-.5;float vig=1.-.28*smoothstep(.25,.85,dot(c,c)*2.2);
+      gl_FragColor=vec4(vec3(ao*vig),1.);}`,
+    depthTest:false,depthWrite:false,toneMapped:false,transparent:true,
+    blending:T.CustomBlending,blendEquation:T.AddEquation,blendSrc:T.DstColorFactor,blendDst:T.ZeroFactor
+  });
+  const composeScene=new T.Scene();composeScene.add(new T.Mesh(quadGeo,compose));
+  let hidden=[],hiddenAt=-1e9;
+  function transparentMeshes(now) {
+    if(now-hiddenAt<800) return hidden;
+    hiddenAt=now;hidden=[];
+    room.traverse(o=>{const mt=o.material;if((o.isMesh||o.isSprite||o.isLine)&&(Array.isArray(mt)?mt.some(x=>x.transparent):mt?.transparent))hidden.push(o);});
+    return hidden;
+  }
+  function sizeTargets() {
+    const buf=renderer.getDrawingBufferSize(new T.Vector2()),aw=Math.max(1,Math.round(buf.x/2)),ah=Math.max(1,Math.round(buf.y/2));
+    depthTarget.setSize(aw,ah);aoTarget.setSize(aw,ah);
+    aoMaterial.uniforms.texel.value.set(1/aw,1/ah);compose.uniforms.texel.value.set(1/aw,1/ah);
+  }
+  function renderFrame(cam,now=performance.now()) {
+    if(aoOn) {
+      const list=transparentMeshes(now),was=list.map(o=>o.visible);
+      list.forEach(o=>o.visible=false);
+      const bg=room.background;room.background=null;room.overrideMaterial=depthOnly;
+      renderer.setRenderTarget(depthTarget);renderer.clear();renderer.render(room,cam);
+      room.overrideMaterial=null;room.background=bg;
+      list.forEach((o,i)=>o.visible=was[i]);
+      aoMaterial.uniforms.proj.value.copy(cam.projectionMatrix);aoMaterial.uniforms.projInv.value.copy(cam.projectionMatrixInverse);
+      renderer.setRenderTarget(aoTarget);renderer.render(aoScene,quadCam);
+      renderer.setRenderTarget(null);
+    }
+    renderer.shadowMap.needsUpdate=true;
+    renderer.render(room,cam);
+    if(aoOn) {renderer.autoClear=false;renderer.render(composeScene,quadCam);renderer.autoClear=true;}
+  }
+  // Captura a 3840×2160 (4K UHD) sin cambiar el tamaño visible del lienzo.
+  function capture4k(type='image/png',q=.95) {
+    const ow=w,oh=h,pr=renderer.getPixelRatio(),cam=free.active()?free.camera:camera,oa=free.camera.aspect;
+    renderer.setPixelRatio(1);renderer.setSize(3840,2160,false);w=3840;h=2160;sizeTargets();
+    free.camera.aspect=w/h;free.camera.updateProjectionMatrix();
+    if(!free.active())frame();
+    renderFrame(cam);
+    const url=canvas.toDataURL(type,q);
+    renderer.setPixelRatio(pr);w=ow;h=oh;renderer.setSize(w,h,false);sizeTargets();
+    free.camera.aspect=oa;free.camera.updateProjectionMatrix();if(!free.active())frame();
+    renderFrame(cam);
+    return url;
+  }
   function resize() {
     const before=baseZoom();w=Math.max(1,canvas.clientWidth);h=Math.max(1,canvas.clientHeight);
     if(!targetZoom||Math.abs(before-targetZoom)<.01)targetZoom=baseZoom();
-    if(!z)z=targetZoom;renderer.setSize(w,h,false);frame();
+    if(!z)z=targetZoom;renderer.setPixelRatio(pixelRatio());renderer.setSize(w,h,false);sizeTargets();frame();
     free.camera.aspect=w/h;
     free.camera.updateProjectionMatrix();
   }
@@ -367,10 +508,10 @@ window.createLaboratory = (canvas, options = {}) => {
     if(walking!==wasWalking) {decor.setWalk(walking);wasWalking=walking;}
     glow.material.opacity=now<pulseUntil?.78+.18*Math.sin(now*.023):.62;
     if(free.active()) {
-      renderer.render(room,free.step(now,dt));
+      renderFrame(free.step(now,dt),now);
     } else {
       aim.lerp(goal,.20);az+=(targetAz-az)*.21;el+=(targetEl-el)*.21;z+=(targetZoom-z)*.20;
-      frame();renderer.render(room,camera);
+      frame();renderFrame(camera,now);
     }
   }
   draw(performance.now());
@@ -386,7 +527,8 @@ window.createLaboratory = (canvas, options = {}) => {
       hinge.value=value;
     },
     updateDisplay(id,text){screens[id]?.(text);},
-    capture(){renderer.render(room,free.active()?free.camera:camera);return canvas.toDataURL('image/png');},
+    capture(){renderFrame(free.active()?free.camera:camera);return canvas.toDataURL('image/png');},
+    capture4k,quality,
     reset(){focus('overview');highlight(null);for(const q of Object.values(hinges))q.value=0;}
   };
 };

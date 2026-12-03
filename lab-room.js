@@ -17,41 +17,86 @@ window.decorateLabRoom = ({T,room,m,grp,mesh,cyl,sign,material}) => {
     return (seed>>>0)/4294967296;
   };
 
-  function finish(surface,kind,repeatX,repeatY) {
-    const canvas=document.createElement('canvas');
-    canvas.width=canvas.height=256;
-    const context=canvas.getContext('2d');
-    const pixels=context.createImageData(256,256);
-    for(let y=0;y<256;y++) {
-      const streak=kind==='metal'?random()*22:0;
-      for(let x=0;x<256;x++) {
-        const index=(y*256+x)*4;
-        const wash=kind==='floor'?5*Math.cos(x*.052+y*.087)+3*Math.cos(y*.11-x*.04):0;
-        const speck=kind==='counter'&&random()<.022?random()*49:0;
-        const value=Math.min(255,244+wash+speck+streak-(kind==='floor'?17:8)*random());
-        pixels.data[index]=pixels.data[index+1]=pixels.data[index+2]=value;
-        pixels.data[index+3]=255;
+  // Ruido de valor fractal sobre una rejilla periódica (la textura se repite sin costuras).
+  function noiseField(size,cells,octaves) {
+    const out=new Float32Array(size*size);
+    let amp=1,total=0;
+    for(let o=0;o<octaves;o++,cells*=2,amp*=.5) {
+      const lattice=new Float32Array(cells*cells).map(()=>random());
+      for(let y=0;y<size;y++) {
+        const fy=y/size*cells,y0=Math.floor(fy),ty=fy-y0,sy=ty*ty*(3-2*ty);
+        for(let x=0;x<size;x++) {
+          const fx=x/size*cells,x0=Math.floor(fx),tx=fx-x0,sx=tx*tx*(3-2*tx);
+          const at=(i,j)=>lattice[(j%cells)*cells+(i%cells)];
+          const v=(at(x0,y0)*(1-sx)+at(x0+1,y0)*sx)*(1-sy)+(at(x0,y0+1)*(1-sx)+at(x0+1,y0+1)*sx)*sy;
+          out[y*size+x]+=v*amp;
+        }
       }
+      total+=amp;
     }
+    for(let i=0;i<out.length;i++) out[i]/=total;
+    return out;
+  }
+  function canvasTexture(size,fill,colorData) {
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=size;
+    const context=canvas.getContext('2d'),pixels=context.createImageData(size,size);
+    for(let i=0;i<size*size;i++){const [r,g,b]=fill(i);pixels.data[i*4]=r;pixels.data[i*4+1]=g;pixels.data[i*4+2]=b;pixels.data[i*4+3]=255;}
     context.putImageData(pixels,0,0);
     const texture=new T.CanvasTexture(canvas);
-    texture.colorSpace=T.SRGBColorSpace;
+    if(colorData) texture.colorSpace=T.SRGBColorSpace;
     texture.wrapS=texture.wrapT=T.RepeatWrapping;
-    texture.repeat.set(repeatX,repeatY);
-    texture.anisotropy=4;
-    surface.map=texture;
-    surface.needsUpdate=true;
+    texture.anisotropy=16;
     return texture;
+  }
+  // Acabados: color (map), relieve (bumpMap) y rugosidad (roughnessMap) a partir del mismo campo.
+  function finish(surface,kind,repeatX,repeatY) {
+    const size=kind==='metal'?512:1024;
+    const n=noiseField(size,kind==='paint'?64:8,kind==='paint'?3:5);
+    const height=new Float32Array(size*size),tone=new Float32Array(size*size),rough=new Float32Array(size*size);
+    let streak=0;
+    for(let y=0;y<size;y++) {
+      if(kind==='metal') streak=random();
+      for(let x=0;x<size;x++) {
+        const i=y*size+x,r=random();
+        if(kind==='floor') {
+          // Vinilo de laboratorio: base clara, motas pequeñas de dos tonos y manchas suaves de desgaste.
+          const fleck=r<.035?-.22-random()*.18:r<.06?.09:0;
+          tone[i]=.95+(n[i]-.5)*.09+fleck; height[i]=.5+(n[i]-.5)*.4+(fleck?.25:0); rough[i]=.62+(n[i]-.5)*.35;
+        } else if(kind==='counter') {
+          // Resina epoxi negra: motas finas y brillo irregular.
+          const fleck=r<.02?.35*random():0;
+          tone[i]=.93+(n[i]-.5)*.06+fleck; height[i]=.5+(n[i]-.5)*.2; rough[i]=.32+(n[i]-.5)*.4+(r<.004?.3:0);
+        } else if(kind==='metal') {
+          // Acero inoxidable cepillado: estrías horizontales.
+          const line=streak*.6+random()*.4;
+          tone[i]=.9+line*.1; height[i]=line; rough[i]=.26+line*.18+(n[i]-.5)*.12;
+        } else {
+          // Pintura plástica mate con piel de naranja muy suave.
+          tone[i]=.985+(n[i]-.5)*.03-.01*r; height[i]=n[i]; rough[i]=.78+(n[i]-.5)*.12;
+        }
+      }
+    }
+    const byte=v=>Math.max(0,Math.min(255,Math.round(v*255)));
+    const map=canvasTexture(size,i=>{const v=byte(tone[i]);return [v,v,v];},true);
+    const bump=canvasTexture(size,i=>{const v=byte(height[i]);return [v,v,v];});
+    const roughMap=canvasTexture(size,i=>{const v=byte(rough[i]);return [v,v,v];});
+    for(const t of [map,bump,roughMap]) t.repeat.set(repeatX,repeatY);
+    surface.map=map;
+    surface.bumpMap=bump;
+    surface.bumpScale={floor:.6,counter:.25,metal:.35,paint:.9}[kind];
+    surface.roughnessMap=roughMap;
+    surface.roughness=1;
+    surface.needsUpdate=true;
+    return map;
   }
   finish(m.floor,'floor',13,8);
   finish(m.dark,'counter',8,3);
   finish(m.steel,'metal',1,2);
   finish(m.wall,'paint',9,3);
-  m.side.map=m.wall.map;
+  for(const key of ['map','bumpMap','roughnessMap','bumpScale','roughness']) m.side[key]=m.wall[key];
   m.side.needsUpdate=true;
-  m.floor.roughness=.70;
-  m.dark.roughness=.37;
-  m.steel.roughness=.32;
+  m.dark.clearcoat=.55;m.dark.clearcoatRoughness=.18;
 
   detail(fixtures,0,1.19,-4.081,13.54,.56,.035,tile);
   for(let x=-6.44;x<6.65;x+=.73) detail(fixtures,x,1.21,-4.058,.011,.52,.008,panel);
