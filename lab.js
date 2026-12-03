@@ -23,7 +23,7 @@
 
   let current = practices.find(p => p.id === state.current) || practices[0];
   let tab = 'guide', mode = 'guided', zone = 'overview', selected = '';
-  let scene, toastTimer, freeNoticeTimer, choice = -1, feedback, handoff = false, transfers = 0;
+  let scene, freeUI, toastTimer, freeNoticeTimer, choice = -1, feedback, handoff = false, transfers = 0;
   const opening = {};
   const device = Object.fromEntries(Object.entries(equipment).map(([id,e]) => [id,Object.fromEntries(Object.entries(e[4]).map(([key,f]) => [key,f.initial]))]));
   const outputs = {};
@@ -476,6 +476,8 @@
         for (let k=-6;k<=6;k++) c.fillRect(-270,k*4,540,2.1);
         c.restore();
       }
+    } else if (window.labScopeDraw?.(c,d,power)) {
+      // Preparacions del mode lliure (free-scope.js).
     } else {
       for (let i=0;i<73;i++) {
         const x = (Math.sin(i*129.1)*227), y = Math.cos(i*44.86)*224;
@@ -486,6 +488,7 @@
       }
     }
     c.restore();
+    window.labScopePost?.(c,d,canvas);
   }
 
   function savePhoto(data) {
@@ -688,6 +691,7 @@
   }
 
   function showFreeNotice(message) {
+    if(mode==='free'&&freeUI) {freeUI.notice(message);return;}
     const notice = $('#free-notice');
     notice.textContent = message;
     notice.hidden = false;
@@ -695,7 +699,8 @@
     freeNoticeTimer = setTimeout(()=>{notice.hidden=true;},3100);
   }
 
-  function updateFreeHUD({item,action,hand,pipette,mix}) {
+  function updateFreeHUD({item,action,hand,pipette,mix,plus}) {
+    if(mode==='free'&&freeUI) freeUI.hud({item,action,hand,pipette,mix,plus});
     $('#free-target').textContent = item;
     $('#free-action').textContent = action;
     $('#free-hand').textContent = hand;
@@ -987,6 +992,7 @@
     $('.viewport').classList.toggle('guided-first-person',immersive);
     setFreePanel(false);
     scene?.free.setActive(walking,free);
+    freeUI?.setActive(free&&walking);
     $('#mode').setAttribute('aria-pressed',String(free));
     $('#mode').textContent = free ? 'Torna a la guia' : 'Exploració lliure';
     $('#scene-hint').textContent = walking ? 'WASD · Botó dret per mirar · Clic per agafar o usar' : 'Arrossega per girar · Roda o pessic per apropar';
@@ -1057,7 +1063,7 @@
     button.textContent=labels[now];button.title=button.ariaLabel=tr(titles[now]);
     button.addEventListener('click',()=>{
       const next=levels[(levels.indexOf(now)+1)%levels.length];
-      try{localStorage.setItem('lab3d-calidad',next);}catch{}
+      try{localStorage.setItem('lab3d-calidad',next);localStorage.removeItem('lab3d-ajustos');}catch{}
       const url=new URL(location.href);url.searchParams.delete('calidad');location.replace(url);
     });
     $('#shot4k').addEventListener('click',()=>{
@@ -1085,6 +1091,7 @@
     scene = window.createLaboratory($('#scene'),{
       onSelect:selectTool,
       onFreeHUD:updateFreeHUD, onFreeLog:recordFree, onFreeNotice:showFreeNotice, onFreeTool,
+      onFreeAsk:(title,done)=>freeUI?.ask(title,done), onFreeGoggles:on=>freeUI?.goggles(on),
       isOpen:id=>Boolean(opening[id]),
       beforeBenchAction:onGuidedBenchCheck, onFreeManipulation:onGuidedManipulation,
       stationDevice:id=>device[id],
@@ -1106,6 +1113,9 @@
         $('#free-lock').textContent=locked?'Esc per alliberar':'Captura el ratolí';
       }
     });
+    if(window.createFreeUI) freeUI=window.createFreeUI({viewport:$('#viewport'),scene,device,
+      exit:()=>setMode('guided'),notebook:openNotebook,shot:()=>$('#shot4k').click(),
+      panel:()=>setFreePanel($('#free-equipment').getAttribute('aria-expanded')!=='true')});
     const audioButton=$('#free-sound');
     if(audioButton) audioButton.hidden=!scene.audio.available;
     markerUpdate();

@@ -1,13 +1,13 @@
 window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,stationButton,stationPart,addItem}) => {
   const formatMass = mass => new Intl.NumberFormat('ca-ES', {minimumFractionDigits:3, maximumFractionDigits:3}).format(mass) + ' g';
   const within = (value,min,max) => Math.min(max,Math.max(min,value));
-  const specimenNames = ['Lletra a','Fils creuats','Cèl·lules simulades'];
+  const specimenNames = ['Lletra a','Fils creuats','Cèl·lules simulades','Frotis de sang','Bacteris grampositius','Bacteris gramnegatius','Sediment urinari'];
   const powers = ['4×','10×','40×','100×'];
   const steel = material(0x9ca9a6,{metalness:.63,roughness:.36});
   const black = material(0x243b36,{roughness:.74});
   const ceramic = material(0xebece0,{roughness:.54});
   const glass = new T.MeshPhysicalMaterial({color:0xc2ece6,transparent:true,opacity:.40,roughness:.12,depthWrite:false,clearcoat:.77,side:T.DoubleSide});
-  const dyes = [material(0x3f433d),material(0x8d7060),material(0xa85989)];
+  const dyes = [material(0x3f433d),material(0x8d7060),material(0xa85989),material(0xb0607a),material(0x5a3a9a),material(0xc8506a),material(0xc9b27a)];
   const poweredLens = material(0xefdbab,{emissive:0xffd382,emissiveIntensity:0,roughness:.29});
   const balance=tools.balance;
   const microscope=tools.microscope;
@@ -67,6 +67,12 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
       return;
     }
     const {held}=api;
+    if(api.accepts?.(held)) {
+      if(api.mounted('dish')||api.mounted('load')) {api.note('Buida el plat abans de posar-hi una altra peça.');return;}
+      if(api.mount('dish',bowlAnchor)===false) return;
+      api.note(held.name+' al plat · '+balanceReading(api)+'.');
+      return;
+    }
     if(held.type==='weigh-dish') {
       if(api.mounted('dish')||api.mounted('load')) {api.note('Buida el plat abans de canviar el recipient.');return;}
       if(api.mount('dish',bowlAnchor)===false) return;
@@ -144,14 +150,14 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
   stationButton('microscope','capture','CAPTURA',.235,.202,.444,.162,.064);
   const scopeScreen=sign(microscope,'4× · F52',0,.169,.457,.30,.064,true,76);
 
-  const slideFoot=[4.15,4.46,4.77];
+  const slideFoot=[4.15,4.46,4.77,3.70,3.925,5.0,5.225];
   for(const [i,name] of specimenNames.entries()) {
-    addItem({id:'scope-slide-'+i,name:'Portaobjectes · '+name,type:'scope-slide',at:[slideFoot[i],.96,.565],r:.104,height:.023,build(body){
+    addItem({id:'scope-slide-'+i,name:'Portaobjectes · '+name,type:'scope-slide',freeSlide:i>2,at:[slideFoot[i],.96,.565],r:.104,height:.023,build(body){
       box(body,0,.011,0,.200,.021,.087,glass);
       box(body,-.066,.023,0,.053,.003,.067,ceramic);
       const marking=grp(body,-.065,.025,0);
       marking.rotation.x=-Math.PI/2;
-      sign(marking,['a','FIL','CEL'][i],0,0,0,.048,.056,false,101);
+      sign(marking,['a','FIL','CEL','SANG','G+','G−','ORI'][i],0,0,0,.048,.056,false,i>2?74:101);
       if(i===1){
         box(body,.032,.024,0,.083,.003,.005,dyes[i]).rotation.y=.63;
         box(body,.032,.024,0,.083,.003,.005,dyes[i]).rotation.y=-.63;
@@ -164,6 +170,7 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
     const st=api.state;
     d.lightOn=Boolean(st.light);
     d.slideMounted=Boolean(api.mounted('slide'));
+    d.oil=Boolean(st.oil);
     const power=powers.includes(d.power)?d.power:'4×';
     objectiveWheel.rotation.y=-powers.indexOf(power)*Math.PI/2;
     stage.position.y=.484+(d.focus-52)*.0008;
@@ -179,7 +186,7 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
         api.unmount('slide');
         api.state.oil=false;
         api.note('Portaobjectes retirat.');
-      } else api.note('Agafa una de les tres preparacions de la poiata i porta-la a la platina.');
+      } else api.note('Agafa una de les preparacions de la poiata i porta-la a la platina.');
       return;
     }
     if(api.held.type!=='scope-slide') {api.note('Utilitza un portaobjectes del microscopi.');return;}
@@ -196,6 +203,7 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
 
   return {
     balance:{handle(key,api) {
+      if(key==='refresh') {balanceReading(api);return;}
       if(key==='use'||key==='pan') {placeOnBalance(api);return;}
       if(key==='tare') {
         if(!api.mounted('dish')||api.mounted('load')) {api.note('Col·loca un recipient buit al plat abans de tarar.');return;}
@@ -247,11 +255,18 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
         d.power=powers[(powers.indexOf(d.power)+1)%powers.length];
         adjustScope(api);
         api.done('objective','Objectiu seleccionat: '+d.power+'.');
+        if(api.free&&st.oil&&d.power!=='100×') api.note('Compte: hi ha oli a la preparació i aquest objectiu és sec. Neteja amb paper de lents abans de continuar.');
         return;
       }
       if(!api.mounted('slide')) {api.note('Posa un portaobjectes a la platina.');return;}
+      if(key==='wipe') {
+        st.oil=false;adjustScope(api);
+        api.note('Objectiu i preparació nets amb paper de lents.');
+        return;
+      }
       if(key==='oil') {
-        st.oil=true;
+        if(api.free&&api.held?.type!=='immersion-oil') {api.note('Agafa el flascó d’oli d’immersió i posa’n una gota sobre la preparació.');return;}
+        st.oil=true;adjustScope(api);
         api.done('oil','Gota d’oli d’immersió virtual aplicada.');
         return;
       }
@@ -266,7 +281,8 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
       }
       if(key==='observe'||key==='capture') {
         if(!st.light) {api.note('Encén la llum abans de mirar per l’ocular.');return;}
-        if(d.power==='100×'&&!st.oil) {api.note('Afegeix l’oli d’immersió virtual per treballar a 100×.');return;}
+        if(d.power==='100×'&&!st.oil&&!api.free) {api.note('Afegeix l’oli d’immersió virtual per treballar a 100×.');return;}
+        if(d.power==='100×'&&!st.oil) api.note('Sense oli d’immersió la imatge de 100× queda borrosa i sense contrast.');
         api.run(key==='capture'?'Capturar camp':'Observar');
         api.done(key,'Camp de '+(parseInt(d.power,10)*10)+'× · '+d.sample+' · enfocament '+d.focus+'.');
       }

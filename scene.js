@@ -2,7 +2,24 @@ window.createLaboratory = (canvas, options = {}) => {
   const T = window.THREE;
   // Calidad de imagen: ?calidad=normal|alta|4k o localStorage «lab3d-calidad». «4k» dibuja a 3840 px de ancho aunque la ventana sea menor.
   const quality=(()=>{let q='';try{q=new URLSearchParams(location.search).get('calidad')||localStorage.getItem('lab3d-calidad')||'';}catch{}return ['normal','alta','4k'].includes(q)?q:'alta';})();
-  const pixelRatio=()=>quality==='normal'?Math.min(devicePixelRatio,1.25):quality==='4k'?Math.min(3.2,Math.max(devicePixelRatio,3840/Math.max(1,canvas.clientWidth))):Math.min(devicePixelRatio,2);
+  // Ajustos fins del mode lliure («lab3d-ajustos»): nivell, escala de resolució, ombres, oclusió, límit de fps i ajust automàtic.
+  const LEVELS={
+    baixa:{ratio:.7,cap:1,shadow:1024,ao:false,fps:60,shadowEvery:3},
+    mitjana:{ratio:1,cap:1.25,shadow:2048,ao:false,fps:60,shadowEvery:2},
+    alta:{ratio:1,cap:2,shadow:4096,ao:true,fps:60,shadowEvery:1},
+    ultra:{ratio:1.5,cap:3,shadow:4096,ao:true,fps:60,shadowEvery:1},
+    '4k':{ratio:0,cap:3.2,shadow:4096,ao:true,fps:60,shadowEvery:1}
+  };
+  const cfg=(()=>{
+    let saved={};try{if(!new URLSearchParams(location.search).get('calidad'))saved=JSON.parse(localStorage.getItem('lab3d-ajustos')||'{}');}catch{}
+    const level=LEVELS[saved.level]?saved.level:{normal:'mitjana',alta:'alta','4k':'4k'}[quality];
+    return {level,scale:1,auto:true,fov:67,sens:1,...LEVELS[level],...saved,level};
+  })();
+  let autoScale=1;
+  const pixelRatio=()=>{
+    const base=cfg.level==='4k'?Math.max(devicePixelRatio,3840/Math.max(1,canvas.clientWidth)):devicePixelRatio*cfg.ratio;
+    return Math.max(.4,Math.min(cfg.cap,base)*cfg.scale*autoScale);
+  };
   const renderer = new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
   renderer.setPixelRatio(pixelRatio());
   renderer.shadowMap.enabled = true;
@@ -27,7 +44,8 @@ window.createLaboratory = (canvas, options = {}) => {
   const sun = new T.DirectionalLight(0xfff1dc,2.35);
   sun.position.set(-4.8,10,5.4); sun.castShadow = true;
   Object.assign(sun.shadow.camera,{left:-8.2,right:8.2,top:8.2,bottom:-8.2,near:.5,far:30});
-  const shadowSize = quality==='normal'?2048:4096;
+  const shadowSize = cfg.shadow||2048;
+  sun.castShadow = cfg.shadow>0;
   sun.shadow.mapSize.set(shadowSize,shadowSize); sun.shadow.normalBias = .012; sun.shadow.bias = -.00008; sun.shadow.radius = 3;
   const windowLight = new T.DirectionalLight(0xc9e6ff,.62);
   windowLight.position.set(1,5,-7);
@@ -351,9 +369,10 @@ window.createLaboratory = (canvas, options = {}) => {
   const stationContext={T,tools,m,grp,mesh,box,cyl,sign,material,stationButton,stationPart};
   const free = window.createFreeLab({canvas,T,room,tools,worktops,obstacles,options:{...options,onPipetteSound:kind=>audio.pipette(kind)},centrifuge3D,stationContext});
   canvas.addEventListener('contextmenu',e=>{if(free.active())e.preventDefault();});
+  free.camera.fov=cfg.fov;free.setSensitivity?.(cfg.sens);
   // Oclusión ambiental en pantalla (SSAO propio, sin librerías externas): oscurece rincones, juntas y la base de los objetos.
   // 1) profundidad a media resolución sin objetos transparentes, 2) AO a media resolución, 3) se multiplica sobre la imagen final.
-  const aoOn = quality!=='normal';
+  let aoOn = Boolean(cfg.ao);
   const quadCam = new T.OrthographicCamera(-1,1,1,-1,0,1), quadGeo = new T.PlaneGeometry(2,2);
   const depthTarget = new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1),minFilter:T.NearestFilter,magFilter:T.NearestFilter});
   const aoTarget = new T.WebGLRenderTarget(1,1,{minFilter:T.LinearFilter,magFilter:T.LinearFilter});
@@ -402,7 +421,10 @@ window.createLaboratory = (canvas, options = {}) => {
     blending:T.CustomBlending,blendEquation:T.AddEquation,blendSrc:T.DstColorFactor,blendDst:T.ZeroFactor
   });
   const composeScene=new T.Scene();composeScene.add(new T.Mesh(quadGeo,compose));
-  let hidden=[],hiddenAt=-1e9;
+  let hidden=[],hiddenAt=-1e9,frameCount=0;
+  const drawn={calls:0,triangles:0};
+  // En primera persona, si no es mou res ni la càmera, es reaprofiten l'oclusió i les ombres del fotograma anterior.
+  let lastView='',stillFrames=0;
   function transparentMeshes(now) {
     if(now-hiddenAt<800) return hidden;
     hiddenAt=now;hidden=[];
@@ -410,12 +432,22 @@ window.createLaboratory = (canvas, options = {}) => {
     return hidden;
   }
   function sizeTargets() {
+    lastView='';stillFrames=0;      // los búferes cambian de tamaño: hay que recalcular la oclusión
     const buf=renderer.getDrawingBufferSize(new T.Vector2()),aw=Math.max(1,Math.round(buf.x/2)),ah=Math.max(1,Math.round(buf.y/2));
     depthTarget.setSize(aw,ah);aoTarget.setSize(aw,ah);
     aoMaterial.uniforms.texel.value.set(1/aw,1/ah);compose.uniforms.texel.value.set(1/aw,1/ah);
   }
   function renderFrame(cam,now=performance.now()) {
-    if(aoOn) {
+    let still=false, quiet=1;
+    if(cam===free.camera&&free.active()) {
+      const e=cam.matrixWorld.elements, view=e[12].toFixed(3)+e[13].toFixed(3)+e[14].toFixed(3)+e[8].toFixed(3)+e[9].toFixed(3)+e[10].toFixed(3)+cam.fov;
+      const moving=free.busy?.(), same=view===lastView;
+      still=same&&!moving&&stillFrames>2;
+      stillFrames=same&&!moving?stillFrames+1:0;
+      quiet=moving?1:same?20:5;       // ombres: cada fotograma si hi ha acció, de tant en tant si només es camina o no es mou res
+      lastView=view;
+    }
+    if(aoOn&&!(still&&stillFrames%30)) {
       const list=transparentMeshes(now),was=list.map(o=>o.visible);
       list.forEach(o=>o.visible=false);
       const bg=room.background;room.background=null;room.overrideMaterial=depthOnly;
@@ -426,8 +458,9 @@ window.createLaboratory = (canvas, options = {}) => {
       renderer.setRenderTarget(aoTarget);renderer.render(aoScene,quadCam);
       renderer.setRenderTarget(null);
     }
-    renderer.shadowMap.needsUpdate=true;
+    if(++frameCount%((cfg.shadowEvery||1)*(quiet||1))===0) renderer.shadowMap.needsUpdate=true;
     renderer.render(room,cam);
+    drawn.calls=renderer.info.render.calls;drawn.triangles=renderer.info.render.triangles;
     if(aoOn) {renderer.autoClear=false;renderer.render(composeScene,quadCam);renderer.autoClear=true;}
   }
   // Captura a 3840×2160 (4K UHD) sin cambiar el tamaño visible del lienzo.
@@ -497,11 +530,39 @@ window.createLaboratory = (canvas, options = {}) => {
   canvas.addEventListener('pointerup',pointerUp);canvas.addEventListener('pointercancel',pointerUp);
   canvas.addEventListener('wheel',e=>{e.preventDefault();if(free.wheel(e))return;targetZoom=clamp(targetZoom*Math.exp(e.deltaY*.0012),2,Math.max(25,baseZoom()));},{passive:false});
   let wasWalking=false;
+  const stat={fps:0,ms:0,frames:0,since:performance.now(),slow:0,fast:0};
+  function applySettings(next={}) {
+    const levelChanged=next.level&&next.level!==cfg.level&&LEVELS[next.level];
+    if(levelChanged) Object.assign(cfg,LEVELS[next.level],{scale:1});
+    Object.assign(cfg,next);
+    if(levelChanged) autoScale=1;
+    aoOn=Boolean(cfg.ao);
+    sun.castShadow=cfg.shadow>0;
+    if(cfg.shadow>0&&sun.shadow.mapSize.x!==cfg.shadow) {sun.shadow.mapSize.set(cfg.shadow,cfg.shadow);sun.shadow.map?.dispose();sun.shadow.map=null;}
+    renderer.shadowMap.needsUpdate=true;
+    free.camera.fov=cfg.fov;free.setSensitivity?.(cfg.sens);
+    resize();
+    try{const {level,scale,auto,fov,sens,shadow,ao,fps}=cfg;localStorage.setItem('lab3d-ajustos',JSON.stringify({level,scale,auto,fov,sens,shadow,ao,fps}));}catch{}
+    return {...cfg};
+  }
   function draw(now) {
     requestAnimationFrame(draw);
-    if(now-last<30)return;
+    const walkingNow=free.active();
+    if(now-last<(walkingNow?1000/(cfg.fps||60)-4:30))return;
     const dt=Math.min(.07,(now-last)/1000);
     last=now;
+    // Mesura de rendiment i resolució adaptativa (només en primera persona).
+    stat.frames++;
+    if(now-stat.since>=1000) {
+      stat.fps=Math.round(stat.frames*1000/(now-stat.since));stat.frames=0;stat.since=now;
+      if(walkingNow&&cfg.auto&&!document.hidden) {
+        const goal=Math.min(cfg.fps||60,60);
+        if(stat.fps<goal*.6){stat.slow++;stat.fast=0;} else if(stat.fps>goal*.92){stat.fast++;stat.slow=0;} else stat.slow=stat.fast=0;
+        if(stat.slow>=2&&autoScale>.5) {autoScale=Math.max(.5,autoScale*.85);stat.slow=0;resize();}
+        if(stat.fast>=6&&autoScale<1) {autoScale=Math.min(1,autoScale*1.1);stat.fast=0;resize();}
+      }
+    }
+    const workStart=performance.now();
     for(const x of Object.values(hinges)){const dest=x.position?x.door.position:x.door.rotation;dest[x.axis]+=(x.value-dest[x.axis])*.19;}
     water.visible=now<waterUntil||Boolean(options.stationDevice?.('sink').water); if(now<rotorUntil)rotor.rotation.y+=.57;
     const walking=free.active();
@@ -513,6 +574,7 @@ window.createLaboratory = (canvas, options = {}) => {
       aim.lerp(goal,.20);az+=(targetAz-az)*.21;el+=(targetEl-el)*.21;z+=(targetZoom-z)*.20;
       frame();renderFrame(camera,now);
     }
+    stat.ms+=(performance.now()-workStart-stat.ms)*.1;
   }
   draw(performance.now());
   return {
@@ -529,6 +591,8 @@ window.createLaboratory = (canvas, options = {}) => {
     updateDisplay(id,text){screens[id]?.(text);},
     capture(){renderFrame(free.active()?free.camera:camera);return canvas.toDataURL('image/png');},
     capture4k,quality,
+    settings:applySettings,levels:Object.keys(LEVELS),
+    stats:()=>({fps:stat.fps,ms:Math.round(stat.ms*10)/10,calls:drawn.calls,triangles:drawn.triangles,ratio:Math.round(renderer.getPixelRatio()*100)/100,auto:Math.round(autoScale*100)/100}),
     reset(){focus('overview');highlight(null);for(const q of Object.values(hinges))q.value=0;}
   };
 };

@@ -1,5 +1,6 @@
 window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifuge3D,stationContext}) => {
   const camera = new T.PerspectiveCamera(67,1,.04,35);
+  let sensitivity = 1;
   camera.rotation.order = 'YXZ';
   const world = new T.Group();
   room.add(world);
@@ -18,7 +19,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     packedCells:0x7d263a,buffyCoat:0xe7d2ae,sediment:0xad9360,supernatant:0xeedc94
   };
   const names = {water:'aigua',blue:'colorant blau',red:'colorant vermell',plasma:'simulant de plasma'};
-  let enabled = false, yaw = 0, pitch = -.40, held, drag, motion, pipetteCycle, lastVessel, previousHUD = '', guide, rotorSession, freePractice=false;
+  let enabled = false, yaw = 0, pitch = -.40, held, drag, motion, pipetteCycle, lastVessel, previousHUD = '', guide, rotorSession, freePractice=false, ext=null;
   const keys = new Set(), touchKeys = new Set();
   const opaque = (color,extra={}) => new T.MeshStandardMaterial({color,roughness:.43,...extra});
   const glass = opaque(0xbde9ef,{transparent:true,opacity:.30,depthWrite:false,roughness:.13,side:T.DoubleSide});
@@ -162,6 +163,8 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     const mounted=slot=>samples.find(object=>object.installation?.id===id&&object.installation.slot===slot);
     return {
       get held(){return held;},
+      free:freePractice,
+      accepts:object=>Boolean(freePractice&&ext?.accepts(object)),
       value:options.stationDevice(id),
       state:local,
       guide:guide?.tool===id?guide:null,
@@ -202,6 +205,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
 
   function invokeStation(id,part) {
+    touched=performance.now();
     const station=stations[id];
     if(!station) return false;
     if(!part) {
@@ -225,6 +229,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
 
   function updateLiquid(obj, visibleVolume=Infinity) {
+    if(obj.gauge) {ext?.redraw(obj,visibleVolume);return;}
     while (obj.liquid.length < obj.layers.length) {
       obj.liquid.push(cylinder(obj.body,0,0,0,obj.r*.91,1,opaque(0x64c3ff)));
     }
@@ -279,17 +284,18 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
 
   function updateCamera() {
     camera.position.copy(position);
+    if(freePractice&&ext?.lean) camera.position.add(ext.lean);
     camera.rotation.set(pitch,yaw,0);
     camera.updateMatrixWorld();
   }
   function turn(dx,dy) {
-    yaw-=dx*.0036;
-    pitch=clip(pitch-dy*.0036,-1.34,1.15);
+    yaw-=dx*.0036*sensitivity;
+    pitch=clip(pitch-dy*.0036*sensitivity,-1.34,1.15);
     updateCamera();
   }
   function blocked(x,z) {
     if(x < -6.47 || x > 6.46 || z < -3.94 || z > 3.93) return true;
-    return obstacles.some(b=>Math.abs(x-b.x)<b.halfX+.19 && Math.abs(z-b.z)<b.halfZ+.19);
+    return obstacles.some(b=>!b.off && Math.abs(x-b.x)<b.halfX+.19 && Math.abs(z-b.z)<b.halfZ+.19);
   }
   const down = (...ids) => ids.some(id=>keys.has(id)||touchKeys.has(id));
   function stepWalk(dt) {
@@ -314,7 +320,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   function target() {
     ray.setFromCamera(aim,camera);
     ray.far=2.24;
-    const eligible=samples.filter(o=>o.body.visible && o.slot == null && !o.installation && o!==held && (!o.source||o.rest.distanceTo(o.home)>.025||options.isOpen(o.source)));
+    const eligible=samples.filter(o=>o.body.visible && o.slot == null && !o.installation && o!==held && !(held&&o.holder===held) && !o.attachedTo && (!o.source||o.rest.distanceTo(o.home)>.025||options.isOpen(o.source)));
     const activeInstrument=held?.kind==='pipette'?held:null;
     const hits=ray.intersectObjects([...eligible.map(o=>o.body),...roots,...(activeInstrument?[activeInstrument.body]:[])],true);
     // Una tapa de vidrio no tapa los mandos que se ven a través de ella (p. ej. MOTLLE/GEL/BANDES detrás de la tapa de la cubeta).
@@ -355,13 +361,16 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     ray.setFromCamera(aim,camera);
     const p=ray.ray.intersectPlane(plane,point);
     if(!p||p.distanceTo(position)>2.24||hit.distance+.035<p.distanceTo(position)) return null;
-    const table=worktops[1];
-    if(Math.abs(p.x-table.x)>table.halfX-object.r || p.z<table.z+.43 || p.z>table.z+table.halfZ-object.r) return null;
-    if(samples.some(other=>other.body.visible&&other!==object&&Math.abs(other.rest.y-p.y)<.06&&Math.hypot(other.rest.x-p.x,other.rest.z-p.z)<other.r+object.r+.017)) return null;
+    const table=freePractice?worktops.find(t=>Math.abs(p.x-t.x)<=t.halfX-object.r&&Math.abs(p.z-t.z)<=t.halfZ-object.r):worktops[1];
+    if(!table) return null;
+    if(!freePractice&&(Math.abs(p.x-table.x)>table.halfX-object.r || p.z<table.z+.43 || p.z>table.z+table.halfZ-object.r)) return null;
+    if(samples.some(other=>other.body.visible&&other!==object&&!other.holder&&!other.attachedTo&&Math.abs(other.rest.y-p.y)<.06&&Math.hypot(other.rest.x-p.x,other.rest.z-p.z)<other.r+object.r+.017)) return null;
     return p;
   }
 
+  let touched=0;
   function setHeld(object) {
+    touched=performance.now();
     const installation=object?.installation;
     if(installation) {
       world.attach(object.body);
@@ -377,8 +386,10 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
       if(!rotorSession.finished) refreshRotorScreen(null,'open');
     }
     held?.setGrip?.(false);
+    const previous=held;
     held=object;
     held?.setGrip?.(true);
+    ext?.onHold(object,previous);
     lastVessel=null;
     outline.visible=false;
     if(!object) return;
@@ -403,7 +414,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     }
     const place=placement(held,hit);
     if(!place) {
-      options.onFreeNotice('Busca un espai lliure a la vora de la poiata central. Q torna el material al seu lloc.');
+      options.onFreeNotice(freePractice?'Apunta a un espai lliure de qualsevol poiata. Q torna el material al seu lloc.':'Busca un espai lliure a la vora de la poiata central. Q torna el material al seu lloc.');
       return;
     }
     const object=held;
@@ -483,7 +494,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
       instrument.charge=pull(obj,payload.volume);
       log(instrument.name,'Aspira',amount(payload.volume)+' aspirats · '+obj.name+'.');
     } else if(kind==='dispense') {
-      combine(obj,payload);
+      if(obj.gauge&&ext) ext.add(obj,payload); else combine(obj,payload);
       instrument.charge=null;
       log(instrument.name,'Dispensa',amount(payload.volume)+' dispensats · '+obj.name+' · '+amount(total(obj))+' en total.');
       options.onFreeManipulation?.({action:'dispense',id:obj.id,model:instrument.model,volume:payload.volume});
@@ -504,6 +515,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
 
   function mix(obj) {
+    if(freePractice&&ext&&obj.gauge) {ext.stir(obj);return;}
     if(obj.sealed||!total(obj)) {options.onFreeNotice('Tria un recipient obert amb líquid.');return;}
     const contents={volume:0,parts:{}};
     for(const layer of obj.layers) {
@@ -525,6 +537,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     const hit=target();
     if(pipetteCycle) return;
     if(hit.pipetteControl) {usePipetteControl(hit.pipetteControl);return;}
+    if(freePractice&&held?.kind!=='pipette'&&ext?.use(hit,{shiftKey:keys.has('ShiftLeft')||keys.has('ShiftRight')})) return;
     if(held?.kind==='pipette' && (hit.object?.kind==='vessel'||hit.object===rack||hit.object===tipWaste)) {pipetteOn(hit.object);return;}
     if(hit.tool && invokeStation(hit.tool,hit.station)) return;
     if(!held && rotorSession && hit.tool==='centrifuge') {
@@ -545,6 +558,8 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
 
   function contentsText(object) {
+    const described=freePractice&&ext?.describe(object);
+    if(described) return described;
     if(object.kind==='pipette') return object.name+' · '+amount(object.volume);
     if(object.mass!=null&&!object.rotorTube) return object.name.includes(' g')?object.name:object.name+' · '+format(object.mass)+' g';
     if(object.rotorTube) {
@@ -556,6 +571,8 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
   function instructions(hit) {
     const obj=hit.object;
+    const custom=freePractice&&held?.kind!=='pipette'&&ext?.instructions(hit);
+    if(custom) return custom;
     if(rotorSession && hit.tool==='centrifuge') {
       return rotorInstruction(hit);
     }
@@ -590,7 +607,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     if(obj) {
       const p=cycle?clip((now-cycle.time)/cycle.duration,0,1):0;
       const liquid=cycle?.oldVolume??(obj.kind==='vessel'?total(obj):0);
-      const surface=.02+(obj.height-.04)*liquid/(obj.capacity||1);
+      const surface=obj.gauge?obj.gauge.levelOf(liquid):.02+(obj.height-.04)*liquid/(obj.capacity||1);
       let level=obj.height+.058;
       if(cycle?.kind==='tip') {
         level=obj.height+.039-.057*Math.sin(Math.PI*p);
@@ -611,8 +628,9 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
         level+=dip*(tipDepth+.033-level);
         if(aspirating) updateLiquid(obj,liquid-cycle.payload.volume*transfer);
         if(!aspirating&&transfer>0) {
-          const height=(obj.height-.04)*cycle.payload.volume*transfer/obj.capacity;
-          liquidPreview.visible=true;
+          const height=obj.gauge?obj.gauge.levelOf(liquid+cycle.payload.volume*transfer)-surface:(obj.height-.04)*cycle.payload.volume*transfer/obj.capacity;
+          liquidPreview.visible=!obj.gauge;
+          if(obj.gauge) ext?.redraw(obj,Infinity,{volume:cycle.payload.volume*transfer,parts});
           liquidPreview.position.copy(obj.body.position);
           liquidPreview.position.y+=surface+height*.5;
           liquidPreview.scale.set(obj.r*.91,height,obj.r*.91);
@@ -658,6 +676,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     stream.visible=false;
     if(!held) return;
     if(held.kind==='pipette') {posePipette(now,hit);return;}
+    if(freePractice&&ext?.pose(now,hit)) return;
     const p=placement(held,hit);
     const object=hit.object;
     const onTarget=object?.kind==='vessel'&&held===stirrer;
@@ -693,6 +712,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
 
   function update(now,dt) {
     stepWalk(dt);
+    if(freePractice) updateCamera();
     stepRotor(now);
     if(pipetteCycle&&now-pipetteCycle.time>=pipetteCycle.duration) {
       tipWaste.animateDrop(-1);
@@ -715,10 +735,12 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     const action = instructions(hover);
     const isPipette=held?.kind==='pipette';
     const inHand=held ? (isPipette?contentsText(held)+(held.charge?' · '+amount(held.charge.volume)+' a la punta':held.tip?(held.tip.source?' · Punta usada':' · Punta nova'):' · Sense punta'):contentsText(held)) : '';
-    const hud=JSON.stringify([itemText,action,inHand,isPipette,held?.kind==='vessel',pipetteCycle?.kind]);
+    ext?.update(now,dt,hover);
+    const plus=freePractice&&ext?ext.hud():null;
+    const hud=JSON.stringify([itemText,action,inHand,isPipette,held?.kind==='vessel',pipetteCycle?.kind,plus]);
     if(hud!==previousHUD) {
       previousHUD=hud;
-      options.onFreeHUD({item:itemText,action,hand:inHand,pipette:isPipette,mix:held?.kind==='vessel'&&!held.sealed});
+      options.onFreeHUD({item:itemText,action,hand:inHand,pipette:isPipette,mix:held?.kind==='vessel'&&!held.sealed,plus});
     }
     return camera;
   }
@@ -729,6 +751,8 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     else if(rotorSession?.practice===0) setRotorTask(null);
     enabled=active;
     world.visible=active;
+    if(!freePractice&&held?.freeOnly) release();
+    ext?.setActive(freePractice);
     keys.clear();touchKeys.clear();drag=null;
     if(!active) {
       cancelPipette();
@@ -759,20 +783,29 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   function inspectMix() {
     if(held?.kind==='vessel'&&!held.sealed) mix(held);
   }
-  const keySet=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','KeyE','KeyF','KeyQ','KeyR','KeyT','KeyN','Minus','Equal']);
+  const keySet=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','KeyE','KeyF','KeyQ','KeyR','KeyT','KeyN','KeyC','Minus','Equal']);
   window.addEventListener('keydown',e=>{
     if(!enabled || !keySet.has(e.code) || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input,textarea,select,dialog') || document.querySelector('dialog[open]')) return;
     e.preventDefault();
     keys.add(e.code);
     if(e.repeat) return;
-    if(e.code==='KeyE') useTarget();
-    if(e.code==='KeyF'&&held?.kind==='pipette') usePipetteControl('eject');
-    if(e.code==='KeyQ') release();
-    if(e.code==='KeyR') inspectMix();
-    if(e.code==='KeyT'||e.code==='KeyN') options.onFreeShortcut?.(e.code);
-    if(e.code==='Equal') adjustVolume(1,e.shiftKey);
-    if(e.code==='Minus') adjustVolume(-1,e.shiftKey);
+    press(e.code,e);
   });
+  // Mateixa acció per al teclat i per als botons de la pantalla.
+  function press(code,e={}) {
+    if(!enabled) return;
+    if(freePractice&&['KeyC','KeyR','KeyF'].includes(code)&&held?.kind!=='pipette'&&ext?.key(code,e)) return;
+    if(code==='KeyE') useTarget();
+    if(code==='KeyF'&&held?.kind==='pipette') usePipetteControl('eject');
+    if(code==='KeyQ') release();
+    if(code==='KeyR') inspectMix();
+    if(code==='KeyT'||code==='KeyN') options.onFreeShortcut?.(code);
+    if(code==='Equal'||code==='Minus') {
+      const up=code==='Equal';
+      if(freePractice&&held&&held.kind!=='pipette'&&ext?.wheel({deltaY:up?-1:1,shiftKey:e.shiftKey})) return;
+      adjustVolume(up?1:-1,e.shiftKey);
+    }
+  }
   window.addEventListener('keyup', e=>keys.delete(e.code));
   window.addEventListener('blur',()=>{keys.clear();touchKeys.clear();drag=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){keys.clear();touchKeys.clear();drag=null;}});
@@ -783,7 +816,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     setAim(e);
     canvas.setPointerCapture(e.pointerId);
     const hit=target();
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.button===2?'look':hit.object&&!held&&hit.object!==rack&&hit.object!==tipWaste?'grab':(!held&&!hit.object&&!hit.tool?'look':'use'),move:false,object:hit.object};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.button===2?'look':hit.object&&!held&&hit.object!==rack&&hit.object!==tipWaste&&!hit.object.freeOnly?'grab':(!held&&!hit.object&&!hit.tool?'look':'use'),move:false,object:hit.object};
     return true;
   }
   function pointerMove(e) {
@@ -893,7 +926,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     tube.body.position.copy(well.position);
     tube.body.position.y+=.087;
     tube.body.rotation.set(0,0,0);
-    tube.body.scale.setScalar(.55);
+    tube.body.scale.setScalar(tube.rotorScale||.55);
     tube.slot=slot;
     tube.insertionTime=performance.now();
     rotorSession.slots[slot]=tube;
@@ -978,12 +1011,13 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
       if(tube?.insertionTime==null) continue;
       const progress=clip((now-tube.insertionTime)/200,0,1);
       const remaining=1-progress;
-      tube.body.position.y=centrifuge3D.wells[tube.slot].position.y-.027+.114*remaining*remaining;
+      tube.body.position.y=centrifuge3D.wells[tube.slot].position.y-.027-(tube.rotorLift||0)+.114*remaining*remaining;
       if(progress===1) tube.insertionTime=null;
     }
   }
 
   function separateTrainingSamples(r) {
+    ext?.afterSpin(r);
     if(r.practice!==9) return;
     const [blood,urine]=rotorTubes;
     blood.layers=[pure('packedCells',4300),pure('buffyCoat',200),pure('plasma',5500)];
@@ -1104,6 +1138,11 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
 
   transferVessels.forEach(obj=>{obj.body.visible=false;});
+  // Mode lliure realista: material nou, accions entre objectes, mans i EPI (free-actions.js).
+  ext=window.extendFreeLab?.({T,world,room,camera,canvas,tools,worktops,obstacles,options,samples,item,putLabel,log,setHeld,release,target,invokeStation,
+    state:{get held(){return held;},get yaw(){return yaw;},get pitch(){return pitch;},get position(){return position;},get free(){return freePractice;},
+      get shift(){return keys.has('ShiftLeft')||keys.has('ShiftRight');},get busy(){return Boolean(pipetteCycle);}}})||null;
+  if(ext) ext.setActive(false);
   standardPose();
   return {camera,active:()=>enabled,setActive,step:update,home:standardPose,lock,release,mix:inspectMix,adjustVolume,goTo,setGuide,
     ejectTip:()=>usePipetteControl('eject'),
@@ -1112,6 +1151,14 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     heldInfo:()=>held&&{id:held.id,volume:held.volume,charge:held.charge,tip:Boolean(held.tip)},
     pad(code,pressed){if(pressed)touchKeys.add(code);else touchKeys.delete(code);},
     pointerDown,pointerMove,pointerUp,
-    wheel(e){if(!enabled)return false;adjustVolume(e.deltaY>0?-1:1,e.shiftKey);return true;}
+    wheel(e){if(!enabled)return false;if(freePractice&&held?.kind!=='pipette'&&ext?.wheel(e))return true;adjustVolume(e.deltaY>0?-1:1,e.shiftKey);return true;},
+    plus:()=>ext?.api,
+    press,
+    // Alguna cosa es mou a l'escena (per decidir quan cal refer ombres i oclusió).
+    busy:()=>Boolean(pipetteCycle||rotorSession?.cycle||(motion&&performance.now()-motion.time<motion.duration+300)||ext?.busy?.()||performance.now()-touched<1200),
+    rotorTest:{load:slot=>insertTube(slot),control:key=>useRotorControl(key),skip(){if(rotorSession?.cycle)rotorSession.cycle.start-=1e8;},state:()=>rotorSession&&{slots:rotorSession.slots.map(t=>t?.id||null),rpm:rotorSession.rpm,minutes:rotorSession.minutes,running:Boolean(rotorSession.cycle),finished:Boolean(rotorSession.finished)}},
+    setSensitivity(value){sensitivity=value;},
+    view(x,y,z,turnY,turnX){position.set(x,y,z);yaw=turnY;pitch=turnX;aim.set(0,0);updateCamera();},
+    pose:()=>({x:position.x,y:position.y,z:position.z,yaw,pitch})
   };
 };
