@@ -345,6 +345,9 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     if((control?.key==='well'||object?.slot!=null) && !options.isOpen('centrifuge')) {
       return {tool:'centrifuge',control:{key:'lid'},distance:hitDistance};
     }
+    // Amb les mans buides, clicar un allotjament ocupat equival a clicar el seu tub (el retira).
+    const tubeInWell=control?.key==='well'&&!held?rotorSession?.slots?.[control.slot]:null;
+    if(tubeInWell) return {object:tubeInWell,distance:hitDistance};
     return {object,tool:model?.userData.tool,control,station,pipetteControl:object===held?pipetteControl:null,distance:hitDistance};
   }
 

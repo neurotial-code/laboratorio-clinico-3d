@@ -899,7 +899,9 @@
     if(task.type==='station'&&task.tool==='gel'&&['Carregar pou','Fer la cursa','Observar bandes'].includes(task.actions?.[0])&&held!=='gel-sample'&&!scene?.free.installed?.('gel-sample')) target='gel-sample';
     if(task.tool==='pipette') {
       const pipetteHeld=Boolean(window.labPipetteModels[held?.toUpperCase()]||held==='graduada');
-      target=task.type!=='transfer'?'p1000':pipetteHeld?(task.twoSamples&&transfers?'transfer-2':'transfer'):task.instrument.toLowerCase();
+      // Montar punta: con la micropipeta en la mano, a la caja de puntas (o al contenedor si ya lleva una).
+      if(task.type==='tip') target=!pipetteHeld?'p1000':scene?.free.heldInfo?.()?.tip?'tip-waste':'tips';
+      else target=task.type!=='transfer'?'p1000':pipetteHeld?(task.twoSamples&&transfers?'transfer-2':'transfer'):task.instrument.toLowerCase();
     }
     scene?.free.goTo(target);
     $('#scene').focus({preventScroll:true});
