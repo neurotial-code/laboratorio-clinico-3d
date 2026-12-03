@@ -2,6 +2,7 @@
 // S'enganxa a free-lab.js mitjançant window.extendFreeLab(fx) i només actua quan el mode lliure és actiu.
 window.extendFreeLab = fx => {
   const {T,world,camera,options,samples}=fx;
+  const sound=(kind,strength,where)=>options.onFreeSound?.(kind,strength,where?where.distanceTo(camera.position):1);
   const chem=window.labChem;
   const detail=(()=>{try{return ({baixa:.55,mitjana:.75}[localStorage.getItem('lab3d-nivell')])||1;}catch{return 1;}})();
   const G=window.labGlass({T,detail});
@@ -52,7 +53,7 @@ window.extendFreeLab = fx => {
       for(const [kind,value] of Object.entries(layer.parts)) {parts[kind]=value*take/layer.volume;layer.parts[kind]-=parts[kind];}
       layer.volume-=take;remaining-=take;
       if(layer.volume<1e-7) object.layers.pop();
-      chunks.push({volume:take,parts,solid:layer.solid});
+      chunks.push({volume:take,parts,solid:layer.solid,temp:object.temp});
     }
     redraw(object);
     return chunks;
@@ -64,6 +65,10 @@ window.extendFreeLab = fx => {
   }
   function addChunk(object,chunk) {
     if(chunk.volume<=1e-9) return;
+    if(object.sterile&&!equip?.inHood(object)) {
+      object.sterile=false;
+      if(!warned.has('sterile')) {warned.add('sterile');note('En afegir-hi material fora de la cabina, el recipient deixa de ser estèril.');}
+    }
     const funnel=object.funnel;
     if(chunk.solid&&funnel?.filter) {
       // El paper de filtre reté el sòlid.
@@ -93,6 +98,8 @@ window.extendFreeLab = fx => {
       chunk={volume:chunk.volume*share,parts:Object.fromEntries(Object.entries(chunk.parts).map(([k,v])=>[k,v*share])),solid:chunk.solid};
       if(chunk.volume<=1e-9) return;
     }
+    if(object.temp!=null||chunk.temp!=null) {const before=total(object);object.temp=((object.temp??AMBIENT)*before+(chunk.temp??AMBIENT)*chunk.volume)/(before+chunk.volume);watch.add(object);}
+    if(!chunk.solid) {object.dry=false;if(object.type==='ownslide') {object.wetAt=performance.now();object.dried=false;watch.add(object);}}
     const merge=layer=>{layer.volume+=chunk.volume;for(const [kind,value] of Object.entries(chunk.parts))layer.parts[kind]=(layer.parts[kind]||0)+value;};
     if(chunk.solid) {
       if(object.layers[0]?.solid) merge(object.layers[0]);
@@ -100,11 +107,12 @@ window.extendFreeLab = fx => {
     } else {
       const top=object.layers.at(-1);
       const aqueous=parts=>Object.keys(parts).every(kind=>chem.S[kind]?.aq!==false);
-      if(top&&!top.solid&&(sameKinds(top,chunk)||(aqueous(top.parts)&&aqueous(chunk.parts)&&chunk.volume>=top.volume*.03))) merge(top);
+      if(top&&!top.solid&&(sameKinds(top,chunk)||(aqueous(top.parts)&&aqueous(chunk.parts)))) merge(top);
       else object.layers.push({volume:chunk.volume,parts:{...chunk.parts}});
     }
     object.used=true;
     redraw(object);
+    reactIn(object);
   }
   function redraw(object,visible,extra) {
     if(object.gauge) G.refresh(object,visible,extra);
@@ -116,6 +124,7 @@ window.extendFreeLab = fx => {
     const result=chem.stir(object.layers);
     object.layers=result.layers;
     redraw(object);
+    reactIn(object);
     const liquid=object.layers.find(layer=>!layer.solid);
     fx.log('Poiata',how,object.name+' · '+amount(total(object))+(liquid?' · '+chem.describe(liquid.parts):'')+(result.notes.length?' · '+result.notes.join(' '):''));
     api.events.push({type:'stir',id:object.id});
@@ -123,27 +132,43 @@ window.extendFreeLab = fx => {
 
   // ——— Bassals ———
   const puddles=[];
-  function spill(near,chunk) {
-    const where=near.body.getWorldPosition(new T.Vector3());
-    let puddle=puddles.find(p=>p.body.visible&&p.body.position.distanceTo(where)<.2);
+  const blob=(()=>{const g=new T.CircleGeometry(1,40),p=g.attributes.position;for(let i=1;i<p.count;i++){const a=Math.atan2(p.getY(i),p.getX(i)),k=1+.11*Math.sin(a*3+1)+.07*Math.sin(a*5+2.3)+.05*Math.sin(a*8+.7);p.setXY(i,p.getX(i)*k,p.getY(i)*k);}return g;})();
+  function spillAt(x,y,z,chunk) {
+    let puddle=puddles.find(p=>p.body.visible&&Math.abs(p.body.position.y-y)<.06&&Math.hypot(p.body.position.x-x,p.body.position.z-z)<.2+(p.r||0)*.5);
     if(!puddle) {
       puddle=puddles.find(p=>!p.body.visible)||makeFixture('puddle-'+puddles.length,'Bassal a la poiata','puddle',[0,0,0],.1,.004,body=>{
-        const disc=new T.Mesh(new T.CircleGeometry(1,24),new T.MeshPhysicalMaterial({roughness:.05,transparent:true,opacity:.6,clearcoat:1}));
-        disc.rotation.x=-Math.PI/2;disc.position.y=.0015;body.add(disc);body.userData.disc=disc;
+        const disc=new T.Mesh(blob,new T.MeshPhysicalMaterial({roughness:.05,transparent:true,opacity:.6,clearcoat:1,envMapIntensity:1.6}));
+        disc.rotation.x=-Math.PI/2;disc.rotation.z=Math.random()*6.283;disc.position.y=.0015;body.add(disc);body.userData.disc=disc;
       });
       if(!puddles.includes(puddle)) puddles.push(puddle);
-      puddle.volume=0;puddle.parts={};
-      puddle.body.position.set(where.x+.02,.962,where.z+near.r+.05);
+      puddle.volume=0;puddle.parts={};puddle.solids=0;puddle.told=0;
+      puddle.body.position.set(x,y+.002,z);
       puddle.rest.copy(puddle.body.position);
       puddle.body.visible=true;puddle.gone=false;
+      puddle.floor=y<.3;
+      puddle.name=puddle.floor?'Bassal a terra':'Bassal a la poiata';
     }
     puddle.volume+=chunk.volume;
+    if(chunk.solid) puddle.solids+=chunk.volume;
     for(const [kind,value] of Object.entries(chunk.parts)) puddle.parts[kind]=(puddle.parts[kind]||0)+value;
-    const radius=clamp(.03+Math.sqrt(puddle.volume/1000)*.012,.03,.22);
+    const radius=clamp(.03+Math.sqrt(puddle.volume/1000)*.012,.03,puddle.floor?.42:.24);
     puddle.r=radius;
-    const disc=puddle.body.userData.disc, look=chem.look(puddle.parts);
-    disc.scale.setScalar(radius);disc.material.color.setRGB(look.r,look.g,look.b,T.SRGBColorSpace);disc.material.opacity=Math.max(.45,look.opacity);
-    if(!warned.has('spill-'+Math.floor(performance.now()/4000))) {warned.add('spill-'+Math.floor(performance.now()/4000));note('S’ha vessat líquid a la poiata. Eixuga-ho amb paper.');}
+    const disc=puddle.body.userData.disc, dry=puddle.solids>=puddle.volume*.999, look=chem.look(puddle.parts,dry);
+    const wet=puddle.floor&&!dry?.8:1;                                              // el terra mullat es veu més fosc
+    disc.scale.setScalar(radius);disc.material.color.setRGB(look.r*wet,look.g*wet,look.b*wet,T.SRGBColorSpace);disc.material.opacity=dry?.95:Math.max(.45,look.opacity);
+    disc.material.roughness=dry?.9:.05;disc.material.clearcoat=dry?0:1;
+    const nowSplash=performance.now();
+    if(!dry&&nowSplash-(puddle.splashAt||0)>160) {puddle.splashAt=nowSplash;fxv.splash(x,y+.004,z,look,clamp(chunk.volume/15000,.3,1.5));}
+    const slot='spill-'+Math.floor(performance.now()/4000);
+    if(!warned.has(slot)) {warned.add(slot);note(puddle.floor?'S’ha vessat producte a terra. Eixuga-ho amb paper: rellisca.':'S’ha vessat líquid a la poiata. Eixuga-ho amb paper.');}
+    if(!puddle.told||puddle.volume-puddle.told>=1000) {puddle.told=puddle.volume;api.events.push({type:'puddle',id:puddle.id,floor:puddle.floor,volume:puddle.volume});}
+    return puddle;
+  }
+  function spill(near,chunk) {
+    const where=near.body.getWorldPosition(new T.Vector3());
+    tmp.copy(where);tmp.y+=.03;
+    const ground=physics.cast(tmp,tmp2.set(0,-1,0),1.2);
+    spillAt(where.x+.02,ground?ground.point.y:.96,where.z+near.r+.05,chunk);
   }
 
   // ——— Creació d'objectes ———
@@ -265,7 +290,7 @@ window.extendFreeLab = fx => {
   [5,10,25].forEach((ml,i)=>makeTool(G.serological(ml),[-3.78,Y,2.98+i*.06]));
   [2,10,25].forEach((ml,i)=>makeTool(G.pump(ml),[-3.22,Y,2.98+i*.075]));
   // Prestatge de reactius (dos nivells) al fons de la poiata de preparació.
-  const shelf=new T.Group();shelf.position.set(-2.52,Y,3.2);world.add(shelf);
+  const shelf=new T.Group();shelf.position.set(-2.52,Y,3.2);shelf.userData.collide=true;world.add(shelf);
   const shelfParts=[shelf];
   for(const y of [.36,.72]) G.box(shelf,0,y,0,1.12,.022,.2,G.mats.white);
   for(const x of [-.55,.55]) G.box(shelf,x,.37,0,.022,.74,.2,G.mats.white);
@@ -273,7 +298,7 @@ window.extendFreeLab = fx => {
   const dyes=[['mblue','Blau de metilè'],['cviolet','Cristall violeta'],['safranin','Safranina'],['fuchsin','Fucsina'],['mgreen','Verd malaquita'],['eosin','Eosina'],
     ['morange','Taronja de metil'],['tartrazine','Groc de tartrazina'],['lugol','Lugol'],['nigrosin','Nigrosina'],['giemsa','Giemsa'],['red','Colorant vermell'],['blue','Colorant blau']];
   dyes.forEach(([kind,name],i)=>makeVessel(G.dropper(kind,name),[-3.03+i*.085,Y+(i<7?.373:.733),3.16],{id:'dye-'+kind,fill:pure(kind,22000),infinite:true}));
-  const bottle=(id,kind,name,stripe,sub,shares,at)=>makeVessel(G.washBottle(kind,name,stripe,sub),at,{id,fill:blend(400000,shares),infinite:true});
+  const bottle=(id,kind,name,stripe,sub,shares,at)=>makeVessel(G.washBottle(kind,name,stripe,sub),at,{id,fill:blend(400000,shares),infinite:true,turn:at[2]>2?Math.PI:0});
   bottle('wash-water-1','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-2.95,Y,3.14]);
   bottle('wash-ethanol-96','ethanol','Etanol 96 %','#c8283a','inflamable',{ethanol:.96,distilled:.04},[-2.74,Y,3.14]);
   bottle('wash-saline','distilled','Sèrum fisiològic','#2f9a63','NaCl 0,9 %',{distilled:.99583,nacl:.00417},[-2.53,Y,3.14]);
@@ -367,7 +392,80 @@ window.extendFreeLab = fx => {
   // Òptica: oli d'immersió, paper de lents, cobreobjectes.
   makeVessel(G.dropper('oil','Oli d’immersió'),[3.78,Y,.32],{id:'immersion-oil',fill:pure('oil',20000),infinite:true}).type='immersion-oil';
   makeTool(G.lensPaper(),[3.76,Y,.08],{id:'lens-paper'});
+  makeTool({type:'dustpan',r:.12,height:.06,long:true,name:'Recollidor i raspall',build(body){
+    G.box(body,0,.004,0,.2,.008,.16,G.mats.grey);
+    for(const x of [-.1,.1]) G.box(body,x,.022,0,.008,.04,.16,G.mats.grey);
+    G.box(body,0,.022,-.08,.2,.04,.008,G.mats.grey);
+    G.box(body,0,.03,-.17,.032,.022,.18,G.mats.grey);
+    G.box(body,0,.052,.03,.17,.016,.03,G.mats.white);
+    G.box(body,0,.034,.03,.16,.022,.024,G.mats.bio);
+    const debris=new T.Group();
+    for(let i=0;i<7;i++) G.box(debris,(i-3)*.022,.014+(i%2)*.006,-.02+(i%3)*.02,.03,.004,.024,G.mats.glass).rotation.set(i*.4,i*.9,i*.3);
+    body.add(debris);debris.visible=false;
+    return {debris};
+  }},[-6.3,0,-1.22],{id:'dustpan',tare:180});
   makeTool(G.coverslips(),[3.74,Y,-.16],{id:'coverslips'});
+  // ——— Química lliure: prestatge de reactius, placa calefactora, tires de pH i preparacions pròpies ———
+  const shelf2=new T.Group();shelf2.position.set(-4.415,Y,3.21);shelf2.userData.collide=true;world.add(shelf2);shelfParts.push(shelf2);
+  G.box(shelf2,0,.66,0,2.32,.022,.21,G.mats.white);
+  for(const x of [-1.1,0,1.1]) G.box(shelf2,x,.6,.07,.022,.12,.06,G.mats.grey);
+  const SY=Y+.672;
+  const reagent=(id,kind,name,stripe,sub,shares,i,hazard)=>makeVessel(G.washBottle(kind,name,stripe,sub,hazard),[-5.44+i*.2,SY,3.18],{id,fill:blend(400000,shares),infinite:true,turn:Math.PI});
+  reagent('reagent-hcl','hcl','Àcid clorhídric 1 M','#c8283a','HCl · corrosiu',{hcl:1},0,'corrosive');
+  reagent('reagent-naoh','naoh','Hidròxid de sodi 1 M','#c8283a','NaOH · corrosiu',{naoh:1},1,'corrosive');
+  reagent('reagent-vinegar','vinegar','Vinagre','#e8742a','àcid acètic 5 %',{vinegar:1},2);
+  reagent('reagent-h2o2','h2o2','Aigua oxigenada 3 %','#2b6a8a','H₂O₂',{h2o2:1},3);
+  reagent('reagent-starch','starch','Solució de midó 1 %','#2f9a63','midó',{starch:1},4);
+  reagent('reagent-albumin','albumin','Solució d’albúmina','#2f9a63','proteïna',{albumin:1},5);
+  reagent('reagent-yeast','yeast','Suspensió de llevat','#2f9a63','llevat de forner',{yeast:1},6);
+  reagent('reagent-urine','urine','Orina (mostra fictícia)','#d0b21c','mostra virtual',{urine:1},7,'bio');
+  [['bicarb','Bicarbonat de sodi','NaHCO₃ · 500 g',230000],['cuso4','Sulfat de coure(II)','CuSO₄·5H₂O · 250 g',110000],['glucose','Glucosa','C₆H₁₂O₆ · 500 g',320000]]
+    .forEach(([kind,name,sub,volume],i)=>makeVessel(G.jar(kind,name,sub),[-3.78+i*.19,SY,3.18],{id:'jar-'+kind,fill:{volume,parts:{[kind]:volume},solid:true},infinite:true,turn:Math.PI}));
+  [['phth','Fenolftaleïna','indicador de pH'],['btb','Blau de bromotimol','indicador de pH'],['universal','Indicador universal','indicador de pH'],
+    ['agno3','Nitrat de plata 0,1 M','reactiu de clorurs'],['benedict','Reactiu de Benedict','sucres reductors'],['biuret','Reactiu de Biuret','proteïnes']]
+    .forEach(([kind,name,sub],i)=>makeVessel(G.dropper(kind,name,sub),[-2.435+i*.085,Y+.373,3.16],{id:'dye-'+kind,fill:pure(kind,22000),infinite:true}));
+  makeTool({type:'phstrips',r:.04,height:.09,name:'Tires de pH',build(body){
+    G.cyl(body,0,.04,0,.028,.08,G.mats.white);G.cyl(body,0,.086,0,.03,.012,G.mats.blue);
+    G.label(body,{text:'pH 1–14',sub:'tires indicadores',radius:.0285,y:.042,height:.05,arc:2.6,stripe:'#3fae49'});
+    const strip=G.box(body,0,.135,0,.012,.08,.002,new T.MeshStandardMaterial({color:0xf2ead0,roughness:.85}));strip.visible=false;
+    const pad=G.box(body,0,.105,.0004,.012,.022,.0026,new T.MeshStandardMaterial({color:0xf2ead0,roughness:.85}));pad.visible=false;
+    return {strip,pad};
+  }},[.44,Y,.99],{id:'ph-strips',tare:25});
+  const PLATE_Y=Y+.081, PLATE=[0,40,60,80,100,150];
+  const plate=makeFixture('hotplate','Placa calefactora','hotplate',[-2.74,Y,2.66],.14,.09,body=>{
+    G.box(body,0,.034,0,.25,.068,.27,G.mats.white);
+    const top=G.cyl(body,0,.074,.012,.105,.012,new T.MeshStandardMaterial({color:0xdcdcd6,roughness:.4,emissive:0xff3a10,emissiveIntensity:0}));
+    G.box(body,0,.04,-.137,.2,.05,.004,G.mats.black);
+    const knob=G.cyl(body,.06,.04,-.146,.02,.016,G.mats.grey);knob.rotation.x=Math.PI/2;
+    const lamp=G.box(body,-.06,.04,-.14,.03,.014,.004,new T.MeshStandardMaterial({color:0x2a2a2a,emissive:0xff5a1e,emissiveIntensity:0}));
+    return {top,knob,lamp};
+  });
+  Object.assign(plate,{setting:0,heat:21,load:null});
+  // Preparacions pròpies: portaobjectes nets (cada un és un recipient minúscul) i ceba per a l'epidermis.
+  makeFixture('slides-new','Portaobjectes nets','slides-new',[3.5,Y,-.16],.08,.05,body=>{
+    G.box(body,0,.02,0,.17,.04,.075,G.mats.card);
+    for(let i=0;i<6;i++) G.box(body,-.06+i*.024,.045,0,.003,.03,.06,G.mats.glass).rotation.z=.22;
+  });
+  makeFixture('onion','Ceba · epidermis per a preparacions','onion',[3.5,Y,-.4],.07,.05,body=>{
+    G.cyl(body,0,.008,0,.07,.016,G.mats.glass);
+    G.put(body,new T.SphereGeometry(.05,20,12,0,Math.PI*2,0,Math.PI/2),new T.MeshStandardMaterial({color:0xe9dfc2,roughness:.6}),0,.012,0).scale.y=.8;
+    G.put(body,new T.SphereGeometry(.051,20,12,0,Math.PI*1.2,0,Math.PI/2),new T.MeshStandardMaterial({color:0xb5652a,roughness:.7}),0,.012,0).scale.y=.8;
+  });
+  const slideSpec={type:'ownslide',capacity:150,profile:[[0,.0042],[.02,.0042],[.024,.0062]],nominalY:.006,r:.062,height:.0065,tare:5,name:'Portaobjectes',build(body){
+    G.box(body,0,.0022,0,.152,.004,.052,G.mats.glass);
+    const cover=G.box(body,0,.0072,0,.046,.0012,.046,G.mats.glass);cover.visible=false;
+    const frost=G.box(body,-.062,.0043,0,.026,.0004,.05,new T.MeshStandardMaterial({color:0xf4f4f0,roughness:.9}));
+    return {cover,frost};
+  }};
+  const ownSlides=[];
+  for(let i=0;i<4;i++) {
+    const slide=makeVessel(slideSpec,off,{id:'own-slide-'+(i+1),open:true});
+    slide.gone=true;slide.body.visible=false;slide.seed=i+1;
+    slide.info=()=>({parts:slide.layers.reduce((all,layer)=>{for(const [kind,volume] of Object.entries(layer.parts)) all[kind]=(all[kind]||0)+volume;return all;},{}),cover:Boolean(slide.cover),smear:Boolean(slide.smear),dried:Boolean(slide.dried),seed:slide.seed});
+    ownSlides.push(slide);
+  }
+  // Cubetes d'espectrofotòmetre per a mostres pròpies.
+  for(let i=0;i<4;i++) makeVessel(G.cuvette(),[.56+i*.085,Y,1.0],{id:'cuvette-'+(i+1),name:'Cubeta '+(i+1)});
   // Tubs de sang refrigerats.
   for(let i=0;i<2;i++) {const tube=makeVessel(G.bloodTube(),[5.62+i*.07,1.28,-2.6],{id:'cold-blood-'+(i+1),fill:pure('blood',4000)});tube.source='fridge';}
 
@@ -615,6 +713,345 @@ window.extendFreeLab = fx => {
       }});
   }
 
+  // ——— Física lliure: deixar anar, llançar, empènyer, bolcar, abocar a terra i trencar ———
+  const GLASS={ownslide:1.5,beaker:2.6,cylinder:2.4,flask:2.6,erlenmeyer:2.6,testtube:2.0,dropper:3.2,'immersion-oil':3.2,pasteur:1.8,stirrod:2.0,funnel:2.4};
+  const FLAT=new Set(['ownslide','rack','weighboat','coverslips','filterpack','lenspaper','slidebox','spatula','marker','dustpan']);
+  const ROUND=new Set(['testtube','bloodtube','falcon','eppendorf']);          // fons rodó o cònic: no s'aguanten drets
+  const movable=object=>Boolean(object?.freeOnly&&!object.fixed&&object.type!=='towel');
+  const loose=object=>movable(object)&&!object.holder&&!object.installation&&object.slot==null&&!object.onVessel&&!object.attachedTo;
+  const shardPool=[];
+  function makeShards(point,o) {
+    let s=shardPool.find(x=>!x.body.visible);
+    if(!s) {
+      s=makeFixture('shards-'+shardPool.length,'Vidres trencats','shards',[0,0,0],.12,.01,body=>{
+        const n=30, position=new Float32Array(n*9);
+        for(let i=0;i<n;i++) {
+          const a=Math.random()*6.283, d=Math.sqrt(Math.random()), cx=Math.cos(a)*d, cz=Math.sin(a)*d, size=.1+Math.random()*.24, turn=Math.random()*6.283;
+          for(let k=0;k<3;k++) {
+            const t=turn+k*2.094+(Math.random()-.5)*.9, rr=size*(.5+Math.random()*.6);
+            position[i*9+k*3]=cx+Math.cos(t)*rr;position[i*9+k*3+1]=.01+Math.random()*(k===0?.09:.012);position[i*9+k*3+2]=cz+Math.sin(t)*rr;
+          }
+        }
+        const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.BufferAttribute(position,3));geometry.computeVertexNormals();
+        const glass=new T.Mesh(geometry,new T.MeshPhysicalMaterial({color:0xe6f6f4,roughness:.04,transparent:true,opacity:.6,side:T.DoubleSide,clearcoat:1,envMapIntensity:2.6}));
+        glass.castShadow=true;body.add(glass);body.userData.glass=glass;
+        const pick=new T.Mesh(new T.CircleGeometry(1,16),new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));
+        pick.rotation.x=-Math.PI/2;pick.position.y=.02;body.add(pick);
+      });
+      shardPool.push(s);
+    }
+    const spread=clamp(o.r*2.4+.04,.07,.24);
+    s.body.scale.setScalar(spread);s.r=spread;
+    s.body.position.set(point.x,point.y+.001,point.z);s.rest.copy(s.body.position);
+    s.body.rotation.y=Math.random()*6.283;
+    s.body.userData.glass.material.color.setHex(o.type==='dropper'?0x9a5a1c:0xe6f6f4);
+    s.name='Vidres trencats · '+o.name;
+    s.gone=false;s.body.visible=active;
+    return s;
+  }
+  function shatter(o,point) {
+    const volume=o.layers?.length?o.infinite?Math.min(o.capacity||20000,30000):total(o):0;
+    if(volume>0) for(const chunk of takeTop(o,volume)) spillAt(point.x,point.y,point.z,chunk);
+    if(o.funnel) {const funnel=o.funnel;liftFunnel(funnel);physics.add(funnel,{velocity:new T.Vector3(Math.random()-.5,1,Math.random()-.5),spin:4});}
+    o.load=null;o.gone=true;o.broken=true;o.body.visible=false;
+    makeShards(point,o);
+    sound('shatter',4,point);
+    note('S’ha trencat: '+o.name+'. Recull els vidres amb el recollidor i el raspall, mai amb les mans.');
+    fx.log('Seguretat','Trencadissa',o.name+' trencat.'+(volume?' Vessat: '+amount(volume)+'.':''));
+    api.events.push({type:'break',id:o.id});
+  }
+  const physics=window.labPhysics({T,room:fx.room,world,samples,hooks:{
+    held:()=>fx.state.held,
+    movable,
+    shape(o) {const H=o.spec?.height||o.height||.05;return o.spec?.upright&&o.lying?'stick':FLAT.has(o.type)||o.spec?.long||H<o.r*1.1?'flat':'vessel';},
+    stands:o=>!ROUND.has(o.type),
+    material(o) {
+      const breaks=GLASS[o.type];
+      if(breaks) return {glass:true,breaks,bounce:.22};
+      if(o.type==='spatula') return {metal:true,bounce:.3};
+      if(FLAT.has(o.type)) return {bounce:.12,heavy:o.type==='rack'||o.type==='slidebox'};
+      return {bounce:.38,heavy:!movable(o)};
+    },
+    sound,
+    onBreak(o,point) {shatter(o,point);},
+    onTopple(o,c,floor,axis) {
+      if(o.funnel) {const funnel=o.funnel;liftFunnel(funnel);physics.add(funnel,{velocity:new T.Vector3(axis.x*.8,.3,axis.z*.8),topple:true});}
+      if(o.kind!=='vessel'||o.sealed||o.infinite||!pourable(o)) return;
+      const volume=total(o);
+      if(!volume) return;
+      const reach=o.spec.height*.5+.03;
+      for(const chunk of takeTop(o,volume)) spillAt(c.x+axis.x*reach,floor,c.z+axis.z*reach,chunk);
+      sound('splash',2,c);
+      fx.log('Poiata','Bolcada',o.name+' bolcat: '+amount(volume)+' vessats.');
+      api.events.push({type:'spill',id:o.id,volume});
+    },
+    onSettle(o) {
+      if(o.type==='rack') for(const tube of o.slotItems) if(tube) tube.body.getWorldPosition(tube.rest);
+      if(o.gauge) G.refresh(o);
+      api.events.push({type:'settle',id:o.id,lying:Boolean(o.fallen),y:o.rest.y});
+    },
+    onScatter(rack,velocity) {
+      for(const tube of [...rack.slotItems]) {
+        if(!tube) continue;
+        unseat(tube);
+        physics.add(tube,{velocity:new T.Vector3(velocity.x*.4+(Math.random()-.5)*1.6,1.2+Math.random()*1.4,velocity.z*.4+(Math.random()-.5)*1.6),spin:4+Math.random()*6});
+      }
+    }
+  }});
+  let charge=0;
+  // Deixa anar (speed = 0) o llança el que es porta a la mà.
+  function letGo(speed=0) {
+    const held=fx.state.held;
+    if(!held) {note('No tens res a la mà.');return true;}
+    if(!movable(held)) {note('Això no es pot deixar anar: torna-ho al seu lloc (Q).');return true;}
+    camera.getWorldDirection(tmp);
+    fx.setHeld(null);
+    const velocity=new T.Vector3();
+    if(speed) velocity.copy(tmp).multiplyScalar(speed).add(tmp2.set(0,.5+speed*.12,0));
+    physics.add(held,{velocity,spin:speed>1.2?3+speed*1.3:0});
+    api.events.push({type:speed?'throw':'drop',id:held.id,speed});
+    if(speed>3&&!warned.has('throw')) {warned.add('throw');note('En un laboratori real no es llança mai el material. Aquí pots veure què passaria.');}
+    return true;
+  }
+  function push(hit) {
+    const o=hit.object;
+    if(!o||!loose(o)) {note('Apunta a una peça solta per empènyer-la.');return true;}
+    camera.getWorldDirection(tmp);tmp.y=0;tmp.normalize();
+    physics.add(o,{velocity:new T.Vector3(tmp.x*1.5,0,tmp.z*1.5),topple:true,from:'rest'});
+    api.events.push({type:'push',id:o.id});
+    return true;
+  }
+  // Aboca la dosi sobre la superfície a què s'apunta (terra, poiata, prestatge…).
+  function pourOut() {
+    const held=fx.state.held;
+    if(!held||!pourable(held)) {note('Agafa un recipient amb líquid per abocar-lo.');return true;}
+    if(held.sealed) {note('Destapa el recipient abans d’abocar (tecla C).');return true;}
+    if(!total(held)) {note('El recipient és buit.');return true;}
+    const aim=fx.aimRay(), hit=physics.cast(aim.origin,aim.direction,2.6);
+    if(!hit||hit.normal.y<.5) {note('Apunta a terra, a una poiata o a una altra superfície plana.');return true;}
+    const at=hit.point.clone(), volume=Math.min(dose(held)===Infinity?total(held):dose(held),total(held));
+    start('pourout',900,{src:held,at,volume,
+      tick(p) {
+        const t=ease(clamp((p-.2)/.6,0,1)), target=volume*t, delta=target-act.moved;
+        if(delta<=1e-9) return;
+        act.moved=target;
+        for(const chunk of takeTop(held,delta)) {act.parts=chunk.parts;act.solid=chunk.solid;spillAt(at.x,at.y,at.z,chunk);}
+      },
+      end() {fx.log(held.name,'Aboca',amount(volume)+' sobre la superfície.');sound('splash',1.5,at);api.events.push({type:'poured-out',id:held.id,volume});}});
+    return true;
+  }
+  // Lloc on deixar una peça fora de les poiates: qualsevol superfície plana a l'abast (terra, prestatges, damunt d'un equip…).
+  const surfaceCache={time:0,ok:false,point:new T.Vector3(),object:null};
+  function surface(object,aim,hit,out) {
+    const now=performance.now();
+    if(now-surfaceCache.time>=60||surfaceCache.object!==object) {
+      surfaceCache.time=now;surfaceCache.object=object;surfaceCache.ok=false;
+      const h=physics.cast(aim.origin,aim.direction,2.3);
+      if(h&&h.normal.y>.75&&!(hit.distance+.035<h.distance)) {
+        const p=h.point;
+        const taken=samples.some(other=>other.body.visible&&other!==object&&!other.holder&&!other.attachedTo&&other.type!=='puddle'&&Math.abs(other.rest.y-p.y)<.08&&Math.hypot(other.rest.x-p.x,other.rest.z-p.z)<other.r+object.r+.012);
+        if(!taken) {surfaceCache.ok=true;surfaceCache.point.copy(p);}
+      }
+    }
+    return surfaceCache.ok?out.copy(surfaceCache.point):null;
+  }
+  // Un tub de fons rodó o cònic no s'aguanta dret fora de la gradeta: en deixar-lo, es tomba.
+  function onPut(object) {
+    if(!ROUND.has(object.type)||!loose(object)) return;
+    const turn=Math.random()*6.283;
+    physics.add(object,{velocity:new T.Vector3(Math.cos(turn)*.3,0,Math.sin(turn)*.3),topple:true,from:'rest'});
+  }
+  function keyUp(code) {
+    if(code!=='KeyV'||!charge) return;
+    const seconds=(performance.now()-charge)/1000;
+    charge=0;
+    if(fx.state.held&&!act&&!hands.busy()) letGo(1.6+6.2*clamp(seconds/.9,0,1));
+  }
+
+  // ——— Química lliure: reaccions visibles, temperatura, placa calefactora, tires de pH i preparacions ———
+  const fxv=window.labFreeFx({T,world});
+  const equip=window.labFreeEquip({T,fx,chem,h:{note:text=>note(text),log:(...args)=>fx.log(...args),event:e=>api.events.push(e),total:o=>total(o),topLiquid:o=>topLiquid(o),addChunk,takeTop,
+    reactIn:o=>reactIn(o),redraw:o=>redraw(o),watch:{add:o=>watch.add(o)},setCap:(o,closed)=>setCap(o,closed),movable:o=>movable(o),round:o=>ROUND.has(o.type),AMBIENT:21}});
+  const AMBIENT=21, watch=new Set(), chemAt=new T.Vector3();
+  const watery=parts=>Object.keys(parts).every(kind=>chem.S[kind]?.aq!==false);
+  const topLiquid=object=>{for(let i=(object.layers?.length||0)-1;i>=0;i--) if(!object.layers[i].solid&&watery(object.layers[i].parts)) return object.layers[i];return null;};
+  function reactIn(object,now=performance.now()) {
+    if(object.infinite||object.kind!=='vessel'||!object.layers?.length) return null;
+    const solid=object.layers[0]?.solid?object.layers[0]:null;
+    const liquids=object.layers.filter(layer=>!layer.solid&&watery(layer.parts));
+    if(!liquids.length) return null;
+    const all={};
+    for(const layer of solid?[solid,...liquids]:liquids) for(const [kind,volume] of Object.entries(layer.parts)) all[kind]=(all[kind]||0)+volume;
+    const result=chem.react(all,object.temp??AMBIENT);
+    if(result.hint&&!warned.has(result.hint)) {warned.add(result.hint);note(result.hint);}
+    if(!result.changed) return null;
+    // La reacció barreja: el sòlid que no ha reaccionat segueix al fons i la resta forma una sola capa.
+    const keep={};
+    if(solid) for(const kind of Object.keys(solid.parts)) {
+      const left=Math.min(solid.parts[kind],all[kind]||0);
+      if(left>1e-7) {keep[kind]=left;all[kind]-=left;if(all[kind]<1e-7) delete all[kind];}
+    }
+    const others=object.layers.filter(layer=>layer!==solid&&!liquids.includes(layer));
+    const next=[];
+    if(chem.sum(keep)>1e-7) next.push({volume:chem.sum(keep),parts:keep,solid:true});
+    if(chem.sum(all)>1e-7) next.push({volume:chem.sum(all),parts:all});
+    object.layers=[...next,...others];
+    if(result.heat) object.temp=Math.min(99,(object.temp??AMBIENT)+result.heat/(Math.max(.5,chem.mass(object.layers))*4.18));
+    object.body.getWorldPosition(chemAt);
+    if(result.gas>0) {
+      const litres=Math.max(.001,total(object)/1e6), power=clamp(result.gas/litres*1.2,.3,2.5);
+      fxv.bubbles(object,clamp(2.5+result.gas*600,2.5,10),power);
+      if(result.foam) fxv.foam(object,clamp(result.gas*14,.015,.3),10);
+      if(now-(object.fizzed||0)>900) {object.fizzed=now;sound('fizz',1+power,chemAt);}
+    }
+    if(result.fumes) fxv.fumes(object,result.fumes,8);
+    if(Object.keys(all).some(kind=>chem.S[kind]?.ppt)) object.settleAt=now+7000;
+    redraw(object);
+    const seen=object.reacted||={}, fresh=result.tags.filter(tag=>now-(seen[tag]||0)>4000);
+    for(const tag of result.tags) seen[tag]=now;
+    if(fresh.length) {
+      for(const text of result.notes) note(text);
+      fx.log('Química','Reacció',object.name+' · '+result.notes.join(' '));
+      api.events.push({type:'reaction',id:object.id,tags:result.tags});
+      if(result.fumes&&result.fumes!=='steam'&&equip.inHood(object)&&!warned.has('hood-fumes')) {warned.add('hood-fumes');note('La cabina extreu els vapors: per això els productes que desprenen gasos es manipulen a dins, amb el flux en marxa.');}
+    }
+    watch.add(object);
+    return result;
+  }
+  // El precipitat en suspensió acaba dipositant-se al fons.
+  function settle(object) {
+    delete object.settleAt;
+    const moved={};
+    for(const layer of object.layers) if(!layer.solid) for(const kind of Object.keys(layer.parts)) if(chem.S[kind]?.ppt) {moved[kind]=(moved[kind]||0)+layer.parts[kind];layer.volume-=layer.parts[kind];delete layer.parts[kind];}
+    const volume=chem.sum(moved);
+    if(volume<=1e-7) return;
+    object.layers=object.layers.filter(layer=>layer.volume>1e-7);
+    if(object.layers[0]?.solid) {object.layers[0].volume+=volume;for(const [kind,value] of Object.entries(moved)) object.layers[0].parts[kind]=(object.layers[0].parts[kind]||0)+value;}
+    else object.layers.unshift({volume,parts:moved,solid:true});
+    redraw(object);
+    api.events.push({type:'sediment',id:object.id});
+  }
+  function cyclePlate() {
+    plate.setting=PLATE[(PLATE.indexOf(plate.setting)+1)%PLATE.length];
+    plate.bits.knob.rotation.y=PLATE.indexOf(plate.setting)*.9;
+    plate.bits.lamp.material.emissiveIntensity=plate.setting?1.6:0;
+    sound('clink',.5,plate.body.position);
+    note(plate.setting?'Placa calefactora: '+plate.setting+' °C.':'Placa calefactora apagada.');
+    fx.log('Placa calefactora','Ajust',plate.setting?plate.setting+' °C.':'Apagada.');
+    api.events.push({type:'plate',setting:plate.setting});
+  }
+  let plateTick=0;
+  function stepPlate(now,dt) {
+    const target=plate.setting||AMBIENT;
+    plate.heat+=(target-plate.heat)*(1-Math.exp(-dt/(target>plate.heat?4:25)));
+    plate.bits.top.material.emissiveIntensity=clamp((plate.heat-70)/160,0,.55);
+    const v=plate.load;
+    if(!v) return;
+    if(v.gone||fx.state.held===v||Math.hypot(v.rest.x-plate.rest.x,v.rest.z-plate.rest.z-.012)>.03||Math.abs(v.rest.y-PLATE_Y)>.03) {plate.load=null;return;}
+    if(!total(v)) return;
+    const liquid=topLiquid(v), temp=v.temp??AMBIENT;
+    const limit=liquid&&chem.volatile(liquid.parts)>1e-6?chem.boiling(liquid.parts):250;
+    if(plate.heat>temp) v.temp=Math.min(limit,temp+(plate.heat-temp)*(1-Math.exp(-dt/(3+total(v)/40000))));
+    watch.add(v);
+    const boiling=Boolean(liquid)&&limit<200&&v.temp>=limit-.05&&plate.heat>limit;
+    if(boiling) {
+      fxv.bubbles(v,.6,1.6);fxv.fumes(v,'steam',1.2);
+      const rate=(260+total(v)*.012)*(1+(plate.heat-limit)/50);          // µL/s, accelerat perquè es vegi
+      chem.evaporate(liquid.parts,rate*dt);liquid.volume=chem.sum(liquid.parts);
+      if(chem.volatile(liquid.parts)<=1e-6) plateTick=0;
+      if(now-(v.boilSound||0)>1500) {v.boilSound=now;v.body.getWorldPosition(chemAt);sound('fizz',1.2,chemAt);}
+    }
+    if(now-plateTick<500) {if(boiling) redraw(v);return;}
+    plateTick=now;
+    if(boiling) {
+      v.layers=chem.stir(v.layers.filter(layer=>layer.volume>1e-7)).layers.filter(layer=>layer.volume>1e-7);     // l'ebullició remena; el que ja no hi cap cristal·litza
+      const left=topLiquid(v);
+      if((!left||chem.volatile(left.parts)<=1e-6)&&!v.dry) {
+        v.dry=true;
+        note(v.layers.some(layer=>layer.solid)?'S’ha evaporat tot el dissolvent: al fons queda el residu sòlid.':'S’ha evaporat tot el líquid: el recipient ha quedat sec.');
+        fx.log('Placa calefactora','Evaporació',v.name+' · sec.');
+        api.events.push({type:'dry',id:v.id});
+      }
+      redraw(v);
+    }
+    if(liquid&&(liquid.parts.ethanol||0)/Math.max(1,liquid.volume)>.2&&plate.setting>=60&&!warned.has('hot-ethanol')) {
+      warned.add('hot-ethanol');note('Compte: l’etanol i els seus vapors són inflamables. S’escalfa només al bany maria, mai amb flama.');
+    }
+    reactIn(v,now);
+  }
+  function stepChem(now,dt) {
+    stepPlate(now,dt);
+    for(const object of watch) {
+      if(object.gone) {watch.delete(object);continue;}
+      let keep=false;
+      if(object.settleAt) {if(now>=object.settleAt) settle(object); else keep=true;}
+      const foam=fxv.find('foam',object);
+      if(foam) {
+        keep=true;
+        if(foam.over&&!foam.spilled&&total(object)>0) {
+          foam.spilled=true;
+          for(const chunk of takeTop(object,total(object)*.15)) spill(object,chunk);
+          note('L’escuma ha sobreeixit del recipient.');
+          api.events.push({type:'overflow',id:object.id});
+        }
+      }
+      if(object.temp!=null) {
+        const around=object.place?.id==='fridge'?4:AMBIENT;                 // dins la nevera es refreda a 4 °C
+        if(plate.load!==object||!plate.setting) object.temp+=(around-object.temp)*(1-Math.exp(-dt/(around<AMBIENT?18:50)));
+        if(around===AMBIENT&&Math.abs(object.temp-AMBIENT)<.4&&plate.load!==object) delete object.temp; else keep=true;
+        if(object.temp>68&&total(object)>0&&fx.state.held!==object) fxv.fumes(object,'steam',1.2);
+      }
+      // Una gota sense cobreobjectes s'asseca: el dissolvent marxa i queden els cristalls.
+      if(object.type==='ownslide'&&total(object)>0&&!object.cover&&!object.dried) {
+        keep=true;
+        if(now-(object.wetAt||now)>25000) {
+          for(const layer of object.layers) if(!layer.solid) {chem.evaporate(layer.parts,1e9);layer.volume=chem.sum(layer.parts);}
+          object.layers=chem.stir(object.layers.filter(layer=>layer.volume>1e-7)).layers;
+          object.dried=true;redraw(object);
+          if(!warned.has('dried')) {warned.add('dried');note('La gota del portaobjectes s’ha assecat. Per observar-la en fresc, posa-hi un cobreobjectes.');}
+          api.events.push({type:'slide-dry',id:object.id});
+        }
+      }
+      if(!keep) watch.delete(object);
+    }
+    fxv.update(now,dt);
+  }
+  const PH_NAMES=[[3.5,'vermell'],[5.5,'taronja'],[6.6,'groc'],[7.6,'verd'],[9.5,'blau'],[11.5,'blau fosc'],[99,'violeta']];
+  function dipStrip(tool,o) {
+    if(o.sealed) return note('Destapa el recipient (tecla C).');
+    const liquid=topLiquid(o);
+    if(!liquid) return note('Cal un líquid aquós per mesurar-ne el pH.');
+    tool.bits.strip.visible=true;tool.bits.pad.visible=true;tool.bits.pad.material.color.setHex(0xf2ead0);
+    start('dip',1300,{src:tool,dst:o,tick(){},end(){
+      const p=chem.pH(liquid.parts), colour=PH_NAMES.find(([limit])=>p<limit)[1];
+      tool.bits.pad.material.color.setHex(chem.strip(p).hex);
+      tool.reading=Math.round(p);
+      note('Tira de pH: color '+colour+' → pH ≈ '+tool.reading+'.');
+      fx.log('Tires de pH','Mesura',o.name+' · pH ≈ '+tool.reading+' ('+colour+').');
+      api.events.push({type:'ph',id:o.id,value:p});
+    }});
+  }
+  function clearSlide(slide) {
+    slide.layers=[];slide.cover=false;slide.smear=false;slide.dried=false;slide.wetAt=0;
+    slide.bits.cover.visible=false;
+    redraw(slide);
+  }
+  function takeSlide() {
+    if(fx.state.held) return note('Deixa el que tens a la mà.');
+    const slide=ownSlides.find(x=>x.gone);
+    if(!slide) return note('Ja tens quatre portaobjectes en ús. Llença’n algun al contenidor de punxants.');
+    clearSlide(slide);
+    slide.gone=false;slide.body.visible=true;
+    slide.body.position.copy(camera.position);
+    fx.setHeld(slide);
+    api.events.push({type:'slide',id:slide.id});
+  }
+  function slideText(slide) {
+    if(!total(slide)) return slide.name+' · net';
+    const parts=slide.info().parts;
+    return slide.name+' · '+(slide.dried?'residu sec de ':'gota de ')+chem.describe(parts,slide.layers.every(layer=>layer.solid))+(slide.smear?' · extensió feta':'')+(slide.cover?' · amb cobreobjectes':'');
+  }
+
   // ——— EPI i rentat de mans ———
   function checkEpi(object) {
     const kinds=object.layers?.flatMap(layer=>Object.keys(layer.parts))||[];
@@ -700,6 +1137,34 @@ window.extendFreeLab = fx => {
     const t=held.type;
     if(o.type==='puddle') return t==='towel'?{text:'Eixuga el vessament',run(){o.body.visible=false;o.gone=true;o.volume=0;o.parts={};held.dirty=true;fx.log('Poiata','Eixuga','Vessament recollit amb paper.');}}:{text:'Agafa paper de mans per eixugar-ho',run(){note('Agafa paper del dispensador per eixugar el vessament.');}};
     if(t==='spatula'&&held.load&&(o.type==='bin-paper'||o.type==='bin-bio')) return {text:'Llença el sòlid que sobra',run(){held.load=null;drawLoad(held);note('Sòlid sobrant llençat. No es torna mai al pot original.');api.events.push({type:'discard',id:'spatula-load'});}};
+    if(t==='phstrips'&&o.kind==='vessel'&&!o.infinite&&o.type!=='ownslide') return {text:'Mulla una tira de pH',run(){dipStrip(held,o);}};
+    if(o.type==='hotplate'&&held.kind==='vessel') {
+      if(!['beaker','erlenmeyer','flask'].includes(held.type)) return {text:'A la placa, només vidre resistent',run(){note('A la placa calefactora només s’hi posa vidre resistent a la calor: un vas de precipitats o un matràs.');}};
+      return {text:plate.load?'La placa ja està ocupada':'Posa’l sobre la placa',run(){
+        if(plate.load) return note('Retira primer el recipient que hi ha a la placa.');
+        const vessel=held;
+        vessel.rest.set(plate.rest.x,PLATE_Y,plate.rest.z+.012);
+        fx.release();
+        plate.load=vessel;watch.add(vessel);
+        api.events.push({type:'on-plate',id:vessel.id});
+      }};
+    }
+    if(t==='ownslide') {
+      if(o.type==='onion') return {text:'Posa-hi un tros d’epidermis de ceba',run(){addChunk(held,{volume:20,parts:{onion:20}});fx.log('Microscòpia','Mostra','Epidermis de ceba sobre el portaobjectes.');api.events.push({type:'onion',id:held.id});}};
+      if(o.type==='bin-sharps') return {text:'Llença el portaobjectes',run(){const slide=held;fx.setHeld(null);clearSlide(slide);slide.gone=true;slide.body.visible=false;fx.log('Residus','Llença','Portaobjectes → contenidor de punxants.');api.events.push({type:'discard',id:slide.id,bin:'bin-sharps'});}};
+      if(o.type?.startsWith('bin-')) return {text:'El vidre va al contenidor de punxants',run(){note('Els portaobjectes són vidre: van al contenidor de punxants.');}};
+      if(o.type==='ownslide'&&total(o)>0) return {text:'Fes l’extensió amb aquest portaobjectes',run(){o.smear=true;fx.log('Microscòpia','Extensió','Gota estesa en capa fina (frotis).');note('Extensió feta: la gota queda en capa fina.');api.events.push({type:'smear',id:o.id});}};
+    }
+    if(o.type==='ownslide') {
+      if(t==='coverslips') return {text:o.cover?'Ja té cobreobjectes':'Posa-hi un cobreobjectes',run(){if(!total(o)) return note('Posa primer una gota de mostra al portaobjectes.');o.cover=true;o.bits.cover.visible=true;fx.log('Microscòpia','Cobreobjectes','Preparació coberta.');api.events.push({type:'cover',id:o.id});}};
+      if(t==='lenspaper'||t==='towel') return {text:'Neteja el portaobjectes',run(){clearSlide(o);note('Portaobjectes net.');}};
+    }
+    if(t==='dustpan') {
+      if(o.type==='shards') return {text:'Recull els vidres amb el raspall',run(){start('sweep',1000,{src:held,dst:o,tick(){},end(){o.gone=true;o.body.visible=false;held.debris=(held.debris||0)+1;held.bits.debris.visible=true;sound('clink',1.5,o.body.position);fx.log('Seguretat','Recull','Vidres recollits amb el recollidor i el raspall.');api.events.push({type:'sweep',id:o.id});}});}};
+      if(o.type==='bin-sharps'&&held.debris) return {text:'Aboca els vidres al contenidor',run(){held.debris=0;held.bits.debris.visible=false;sound('clink',2.2,o.body.position);fx.log('Residus','Llença','Vidre trencat → contenidor de punxants.');api.events.push({type:'discard',id:'glass',bin:'bin-sharps'});}};
+      if(o.type?.startsWith('bin-')&&held.debris) return {text:'El vidre va al contenidor de punxants',run(){note('El vidre trencat va al contenidor de punxants, mai a la paperera.');}};
+    }
+    if(o.type==='shards') return {text:'Cal el recollidor i el raspall',run(){note('Per recollir vidre trencat cal el recollidor i el raspall (al costat de les papereres).');}};
     if(o.type?.startsWith('bin-')&&o.type!=='bin-liquid') return {text:'Llença-ho aquí',run(){discard(held,o.type);}};
     if(o.type==='bin-liquid'&&pourable(held)) return {text:'Buida al bidó de residus',run(){emptyInto(held,'waste');}};
     if(o.type==='carboy'&&receives(held)) return {text:'Omple amb aigua destil·lada ('+(dose(held)===Infinity?'fins a prop de la marca':amount(dose(held)))+')',run(){fillFrom(o,held,o.source,o.name);}};
@@ -726,6 +1191,7 @@ window.extendFreeLab = fx => {
   function use(hit,event) {
     if(act||hands.busy()) return true;
     const held=fx.state.held;
+    if(equip.fridge(hit)) return true;
     // Pica.
     if(hit.tool==='sink') {
       const key=hit.station?.key;
@@ -743,6 +1209,7 @@ window.extendFreeLab = fx => {
     // Microscopi: oli i paper de lents.
     if(hit.tool==='microscope'&&held?.type==='immersion-oil') {fx.invokeStation('microscope',{key:'oil'});return true;}
     if(hit.tool==='microscope'&&held?.type==='lenspaper') {fx.invokeStation('microscope',{key:'wipe'});return true;}
+    if(hit.tool==='microscope'&&held?.type==='ownslide') {fx.invokeStation('microscope',{key:'stage'});return true;}
     const o=resolveTarget(hit,held);
     if(o?.fixed&&!held) {
       if(o.type==='gloves') toggleGloves(o);
@@ -753,6 +1220,10 @@ window.extendFreeLab = fx => {
       else if(o.type==='goggles') {epi.goggles=!epi.goggles;o.bits.pair.visible=!epi.goggles;options.onFreeGoggles?.(epi.goggles);fx.log('EPI','Ulleres',epi.goggles?'Ulleres de protecció posades.':'Ulleres penjades.');api.events.push({type:'goggles',on:epi.goggles});}
       else if(o.type==='carboy') note('Agafa un recipient i clica la garrafa per omplir-lo.');
       else if(o.type==='puddle') note('Agafa paper del dispensador per eixugar el vessament.');
+      else if(o.type==='shards') note('Vidre trencat: no el toquis amb les mans. Fes servir el recollidor i el raspall (al costat de les papereres).');
+      else if(o.type==='hotplate') cyclePlate();
+      else if(o.type==='slides-new') takeSlide();
+      else if(o.type==='onion') note('Agafa un portaobjectes net i clica la ceba per posar-hi un tros d’epidermis.');
       else note(o.name+'.');
       return true;
     }
@@ -782,9 +1253,10 @@ window.extendFreeLab = fx => {
     }
     if(hit.tool==='microscope'&&held?.type==='immersion-oil') return 'Clic · Posa una gota d’oli sobre la preparació';
     if(hit.tool==='microscope'&&held?.type==='lenspaper') return 'Clic · Neteja l’objectiu i la preparació';
+    if(hit.tool==='microscope'&&held?.type==='ownslide') return 'Clic · Posa la preparació a la platina';
     const o=resolveTarget(hit,held);
     if(o?.fixed&&!held) return {gloves:epi.gloves?'Ja portes guants':'Clic · Posa’t uns guants',paper:'Clic · Agafa un paper',soap:'Clic · Posa’t sabó',coat:epi.coat?'Clic · Penja la bata':'Clic · Posa’t la bata',
-      goggles:epi.goggles?'Clic · Penja les ulleres':'Clic · Posa’t les ulleres','bin-bio':epi.gloves?'Clic · Treu-te els guants i llença’ls':'Residus biològics',carboy:'Agafa un recipient per omplir-lo'}[o.type]||o.name;
+      goggles:epi.goggles?'Clic · Penja les ulleres':'Clic · Posa’t les ulleres','bin-bio':epi.gloves?'Clic · Treu-te els guants i llença’ls':'Residus biològics',carboy:'Agafa un recipient per omplir-lo',shards:'Vidre trencat · cal el recollidor i el raspall',hotplate:'Clic · Canvia la temperatura ('+(plate.setting?plate.setting+' °C':'apagada')+')','slides-new':'Clic · Agafa un portaobjectes net',onion:'Ceba · cal un portaobjectes net'}[o.type]||o.name;
     if(!held) {
       if(o?.freeOnly&&o.kind!=='pipette') return 'Clic · Agafa'+(o.capped?' · C · '+(o.sealed?'Destapa':'Tapa'):'');
       return null;
@@ -816,6 +1288,13 @@ window.extendFreeLab = fx => {
       }
       return Boolean(held?.freeOnly);
     }
+    if(code==='KeyG') return letGo(0);
+    if(code==='KeyV') {
+      if(!held) return push(fx.target());
+      if(event?.type==='keydown') {charge=performance.now();return true;}
+      return letGo(4.2);
+    }
+    if(code==='KeyZ') return pourOut();
     if(code==='KeyF'&&held?.type==='serological'&&held.pump) {
       if(held.load) {note('Buida la pipeta abans de treure la pera.');return true;}
       detachPump(held);note('Pera de succió retirada.');return true;
@@ -846,6 +1325,8 @@ window.extendFreeLab = fx => {
         tmp2.copy(mouth);tmp2.y-=dst.spec.height+.035-(dst.surfaceY||.01);
         tipFrom.copy(mouth).addScaledVector(right,held.r*.25);
         showBeam(tipFrom,tmp2,clamp(.0025+a.volume/4e7,.0025,.008)*(a.solid?1.6:1),a.parts,a.solid);
+        const t=performance.now();
+        if(!a.solid&&t-(a.splashAt||0)>170) {a.splashAt=t;fxv.splash(tmp2.x,tmp2.y,tmp2.z,chem.look(a.parts),.3);}
       } else beam.visible=false;
       return true;
     }
@@ -865,6 +1346,24 @@ window.extendFreeLab = fx => {
       tmp.copy(mouth).addScaledVector(right,H*Math.sin(tilt)).addScaledVector(up,-H*Math.cos(tilt)+.12);
       body.position.lerp(tmp,.3);body.rotation.set(0,yaw,tilt);
       if(p>.2&&p<.8&&a.parts) {tmp2.copy(mouth);tmp2.y-=.12;tipFrom.copy(mouth);tipFrom.y+=.12;showBeam(tipFrom,tmp2,.006,a.parts);} else beam.visible=false;
+      return true;
+    }
+    if(a&&a.kind==='pourout') {
+      const H=held.spec.height, tilt=inOut*1.9;
+      mouth.copy(a.at);mouth.y+=.24;
+      tmp.copy(mouth).addScaledVector(right,H*Math.sin(tilt)).addScaledVector(up,-H*Math.cos(tilt)+.1);
+      body.position.lerp(tmp,.3);body.rotation.set(0,yaw,tilt);
+      if(p>.2&&p<.8&&a.parts) {tipFrom.copy(mouth);tipFrom.y+=.08;showBeam(tipFrom,a.at,.006,a.parts,a.solid);} else beam.visible=false;
+      return true;
+    }
+    if(a&&a.kind==='dip'&&other?.body) {
+      other.body.getWorldPosition(mouth);mouth.y+=(other.surfaceY||.02)-.1+.14*(1-inOut);
+      body.position.lerp(mouth,.35);body.rotation.set(0,yaw,0);
+      return true;
+    }
+    if(a&&a.kind==='sweep'&&other?.body) {
+      other.body.getWorldPosition(mouth);mouth.x+=Math.sin(now*.016)*.05;mouth.y+=.03;
+      body.position.lerp(mouth,.35);body.rotation.set(0,yaw,0);
       return true;
     }
     if(a&&a.kind==='squirt') {
@@ -915,7 +1414,8 @@ window.extendFreeLab = fx => {
     // Repòs a la mà: davant i a la dreta de la vista.
     camera.getWorldDirection(tmp);
     const reach=held.spec.long||held.lying?.6:.66, down=held.spec.height>.35?.52:held.lying||held.spec.long?.3:.4;
-    tmp2.copy(camera.position).addScaledVector(tmp,reach).addScaledVector(right,.24);tmp2.y-=down;
+    const wind=charge?clamp((performance.now()-charge)/900,0,1):0;                 // en carregar el llançament, el braç va enrere
+    tmp2.copy(camera.position).addScaledVector(tmp,reach-.3*wind).addScaledVector(right,.24+.08*wind);tmp2.y-=down-.16*wind;
     // Sobre un recipient vàlid, l'eina s'hi acosta per mostrar on actuarà.
     const o=resolveTarget(hit,held);
     if(o&&o!==held&&!act&&o.body&&!o.fixed&&o.body.getWorldPosition(mouth).distanceTo(camera.position)<1.3&&verb(held,o,hit)) {
@@ -936,9 +1436,44 @@ window.extendFreeLab = fx => {
   // ——— Cicle per fotograma ———
   const grip={position:new T.Vector3(),quaternion:new T.Quaternion(),radius:.03,gripY:0,style:'grip'};
   const lean=new T.Vector3(), leanTo=new T.Vector3(), REACH=.95;
+  // ——— Superfície del líquid: horitzontal quan el recipient s'inclina i onatge quan es mou ———
+  const waves=new Set(), waveQ=new T.Quaternion(), waveUp=new T.Vector3(), wavePos=new T.Vector3(), waveVel=new T.Vector3(), waveAcc=new T.Vector3();
+  function stepWaves(dt) {
+    const held=fx.state.held;
+    if(held?.liq&&held.gauge) waves.add(held);
+    for(const b of physics.bodies) if(b.object?.liq&&b.object.gauge) waves.add(b.object);
+    const step=clamp(dt,.001,.05);
+    for(const o of waves) {
+      if(o.gone||!o.body.visible) {waves.delete(o);continue;}
+      const w=o.wave||(o.wave={x:0,z:0,vx:0,vz:0,last:new T.Vector3(),velocity:new T.Vector3(),on:false,quiet:0});
+      o.body.getWorldPosition(wavePos);o.body.getWorldQuaternion(waveQ);
+      if(!w.on) {w.last.copy(wavePos);w.velocity.set(0,0,0);w.on=true;w.quiet=0;}
+      waveVel.copy(wavePos).sub(w.last).multiplyScalar(1/step);
+      waveAcc.copy(waveVel).sub(w.velocity).multiplyScalar(1/step);
+      w.velocity.lerp(waveVel,.5);w.last.copy(wavePos);
+      if(waveAcc.lengthSq()>64) waveAcc.setLength(8);
+      waveQ.invert();
+      waveAcc.applyQuaternion(waveQ);                       // acceleració vista des del recipient
+      waveUp.set(0,1,0).applyQuaternion(waveQ);             // «amunt» del món vist des del recipient
+      const uy=Math.max(.3,waveUp.y), baseX=clamp(-waveUp.x/uy,-1.6,1.6), baseZ=clamp(-waveUp.z/uy,-1.6,1.6);
+      w.vx+=((-waveAcc.x*.06-w.x)*190-w.vx*5.2)*step;w.vz+=((-waveAcc.z*.06-w.z)*190-w.vz*5.2)*step;
+      w.x=clamp(w.x+w.vx*step,-.45,.45);w.z=clamp(w.z+w.vz*step,-.45,.45);
+      const tilt=o.tilt||(o.tilt={x:0,z:0});
+      tilt.x=baseX+w.x;tilt.z=baseZ+w.z;
+      G.level(o,tilt.x,tilt.z);
+      const calm=Math.abs(w.x)+Math.abs(w.z)<.004&&Math.abs(w.vx)+Math.abs(w.vz)<.04;
+      w.quiet=calm&&o!==held?w.quiet+dt:0;
+      if(w.quiet>1) {w.on=false;w.x=w.z=w.vx=w.vz=0;tilt.x=baseX;tilt.z=baseZ;G.level(o,baseX,baseZ);waves.delete(o);}
+    }
+  }
   function update(now,dt,hit) {
     if(!active) {lean.set(0,0,0);return;}
     stepAct(now);
+    physics.step(dt);
+    stepWaves(dt);
+    equip.update(now);
+    stepChem(now,dt);
+    if(charge&&(!fx.state.held||performance.now()-charge>1300)) {if(fx.state.held) keyUp('KeyV'); else charge=0;}
     const held=fx.state.held;
     // En actuar lluny, el cos s'inclina cap a l'objecte perquè el braç hi arribi.
     leanTo.set(0,0,0);
@@ -972,6 +1507,10 @@ window.extendFreeLab = fx => {
   function describe(object) {
     if(!object.freeOnly) return null;
     if(object.type==='puddle') return object.name+' · '+amount(object.volume||0);
+    if(object.type==='dustpan') return object.name+(object.debris?' · amb vidres trencats':'');
+    if(object.type==='hotplate') return object.name+' · '+(plate.setting?plate.setting+' °C':'apagada')+(plate.heat>45?' · superfície calenta':'');
+    if(object.type==='phstrips') return object.name+(object.reading!=null?' · última lectura: pH ≈ '+object.reading:'');
+    if(object.type==='ownslide') return slideText(object);
     if(object.type==='funnel') return object.name+(object.filter?' · amb filtre de paper':' · sense filtre')+(object.residue>0?' · reté '+Object.entries(object.kept).map(([kind,volume])=>num(chem.grams(kind,volume),2)+' g de '+(chem.S[kind].short||chem.S[kind].name)).join(', '):'');
     if(object.kind==='vessel') {
       const volume=total(object);
@@ -983,9 +1522,11 @@ window.extendFreeLab = fx => {
       if(!volume) return text+' · buit'+(object.capped?object.sealed?' · tapat':' · destapat':'');
       if(liquidVolume) text+=' · '+amount(liquidVolume)+(object.nominal>=1000&&object.type!=='weighboat'?' / '+amount(object.nominal):'');
       if(liquid.length) text+=' · '+liquid.map(layer=>chem.describe(layer.parts)).join(' | ');
-      if(solid) text+=' · '+num(chem.mass([solid]),3)+' g de sòlid';
+      if(solid) text+=' · '+num(chem.mass([solid]),3)+' g de '+chem.describe(solid.parts,true);
       if(object.fractions) text+=' · '+object.fractions;
       if(object.capped&&object.sealed) text+=' · tapat';
+      if(object.sterile) text+=' · estèril';
+      if(object.temp!=null&&Math.abs(object.temp-AMBIENT)>=2) text+=' · '+Math.round(object.temp)+' °C';
       return text;
     }
     if(object.load) return object.name+' · '+(object.load.solid?num(chem.mass([object.load]),3)+' g':amount(object.load.volume)+' · '+chem.describe(object.load.parts));
@@ -994,11 +1535,12 @@ window.extendFreeLab = fx => {
   }
   function hud() {
     const held=fx.state.held;
-    return {dose:held?.freeOnly?doseText(held):'',epi:{...epi},wash:{...wash},cap:held?.capped?(held.sealed?'tapat':'destapat'):'',free:held?.freeOnly?held.type:''};
+    return {dose:held?.freeOnly?doseText(held):'',epi:{...epi},wash:{...wash},cap:held?.capped?(held.sealed?'tapat':'destapat'):'',free:held?.freeOnly?held.type:'',loose:movable(held),pour:Boolean(held&&pourable(held)&&!held.sealed&&total(held)>0),charge:charge?clamp((performance.now()-charge)/900,0,1):0};
   }
 
   // ——— Activació, retorn al lloc i reinici ———
   function onHold(object,previous) {
+    if(object?.place) delete object.place;
     if(previous?.freeOnly&&previous!==object) {
       if(previous.type==='towel') {previous.gone=true;previous.body.visible=false;}
       else if(previous.restRot&&!previous.holder&&!previous.installation&&previous.slot==null&&!previous.onVessel&&!previous.attachedTo) previous.body.rotation.copy(previous.restRot);
@@ -1006,6 +1548,10 @@ window.extendFreeLab = fx => {
       if(previous.pump&&previous.lying) {/* la pera viatja amb la pipeta */}
     }
     if(object?.freeOnly&&object.type!=='towel') balanceItem=null;
+    if(object) {physics.release(object);if(object.fallen) {object.rest.y=object.fallen.y;delete object.fallen;}}
+    if(!object) charge=0;
+    if(object?.temp>55&&!warned.has('hot')) {warned.add('hot');note('Compte: el vidre calent té el mateix aspecte que el fred. Deixa’l refredar o fes servir pinces.');}
+    if(previous?.type==='phstrips') {previous.bits.strip.visible=false;previous.bits.pad.visible=false;}
   }
   function setActive(free) {
     active=free;
@@ -1018,6 +1564,7 @@ window.extendFreeLab = fx => {
     fx.tools.mannequin.visible=!free;
     hands.setVisible(free);
     if(!free) {
+      physics.finish(600);physics.clear();charge=0;fxv.clear();
       act=null;beam.visible=false;drop.visible=false;
       for(const object of mine) if(object.slot!=null) {world.attach(object.body);object.slot=null;object.body.scale.setScalar(1);object.body.position.copy(object.rest);object.body.rotation.set(0,0,0);}
     }
@@ -1040,14 +1587,20 @@ window.extendFreeLab = fx => {
   }
   function reset() {
     act=null;beam.visible=false;drop.visible=false;
+    physics.clear();charge=0;fxv.clear();watch.clear();waves.clear();equip.reset();
+    Object.assign(plate,{setting:0,heat:AMBIENT,load:null});plate.bits.lamp.material.emissiveIntensity=0;plate.bits.top.material.emissiveIntensity=0;
     if(fx.state.held?.freeOnly) fx.setHeld(null);
     for(const object of mine) {
-      if(object.type==='puddle') {object.gone=true;object.body.visible=false;continue;}
+      if(object.type==='puddle'||object.type==='shards') {object.gone=true;object.body.visible=false;continue;}
+      delete object.fallen;delete object.temp;delete object.settleAt;delete object.tilt;delete object.wave;delete object.place;delete object.sterile;object.reacted=null;object.dry=false;object.broken=false;object.debris=0;
+      if(object.type==='ownslide') {if(object.installation) {fx.setHeld(object);fx.setHeld(null);}clearSlide(object);}
+      if(object.type==='phstrips') {object.reading=null;object.bits.strip.visible=false;object.bits.pad.visible=false;}
+      if(object.bits.debris) object.bits.debris.visible=false;
       if(object.onVessel) liftFunnel(object);
       if(object.pump) detachPump(object);
       if(object.holder) unseat(object);
       if(object.installation||object.slot!=null) continue;
-      object.gone=object===sheet;
+      object.gone=object===sheet||object.type==='ownslide';
       object.layers=JSON.parse(object.start.layers);
       object.load=null;object.fractions='';object.used=false;object.filter=false;object.residue=0;object.kept=null;
       if(object.bits.paper) object.bits.paper.visible=false;
@@ -1080,9 +1633,17 @@ window.extendFreeLab = fx => {
     cap(id,closed){const o=api.find(id);if(!o?.capped)return false;setCap(o,closed);return true;},
     release:()=>fx.release(),
     held:()=>fx.state.held?.id,
-    reset,stir,describe
+    reset,stir,describe,physics,puddles,fxv,plate,equip,reactIn,cyclePlate,takeSlide,stepChem,
+    ph:id=>{const o=api.find(id), liquid=o&&topLiquid(o);return liquid?chem.pH(liquid.parts):null;},
+    temp:id=>api.find(id)?.temp??AMBIENT,
+    drop:()=>letGo(0),
+    throw:(speed=4.2)=>letGo(speed),
+    push:id=>push({object:api.find(id)}),
+    pourOut,
+    settle:()=>physics.finish(900),
+    place(id,x,y,z){const o=api.find(id);if(!o)return false;if(fx.state.held===o)fx.setHeld(null);physics.release(o);delete o.fallen;world.attach(o.body);o.body.position.set(x,y,z);o.body.rotation.copy(o.restRot);o.rest.copy(o.body.position);return true;}
   };
-  return {busy:()=>Boolean(act||hands.busy()||lean.lengthSq()>1e-6),use,instructions,key,wheel,pose,update,describe,hud,setActive,onHold,afterSpin,redraw,stir,api,add:addChunk,
+  return {busy:()=>Boolean(act||hands.busy()||physics.active()||lean.lengthSq()>1e-6),station:(id,key,sapi,st)=>equip.station(id,key,sapi,st),use,instructions,key,keyUp,surface,onPut,wheel,pose,update,describe,hud,setActive,onHold,afterSpin,redraw,stir,api,add:addChunk,
     refreshVessel:(object,visible,extra)=>G.refresh(object,visible,extra),
     accepts:object=>Boolean(object?.freeOnly&&!object.fixed&&object.type!=='towel'),
     onBalanceMount(object){balanceItem=object;},

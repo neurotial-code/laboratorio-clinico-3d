@@ -59,6 +59,31 @@ window.createLabAudio = () => {
       snap.onended=()=>{snap.disconnect();envelope.disconnect();};
       snap.start(time);snap.stop(time+.05);
     },
+    // Cops del material en caure: 'thud' (plàstic), 'clink' (vidre), 'clang' (metall), 'shatter' (vidre trencat) i 'splash'.
+    impact(kind,strength=1,distance=1.5) {
+      if(!enabled||!context||distance>12) return;
+      const t=context.currentTime, gain=Math.min(1,.25+strength/5)/Math.max(1,distance*.55);
+      const length={thud:.12,clink:.2,clang:.5,shatter:.55,splash:.32,fizz:.9}[kind]||.15;
+      const count=Math.floor(context.sampleRate*length), buffer=context.createBuffer(1,count,context.sampleRate), wave=buffer.getChannelData(0);
+      const pings=kind==='shatter'?Array.from({length:9},()=>({at:Math.random()*.3,f:2600+Math.random()*5200,d:28+Math.random()*30})):null;
+      for(let i=0;i<count;i++) {
+        const m=i/context.sampleRate, noise=Math.random()*2-1;
+        if(kind==='thud') wave[i]=(noise*.5+Math.sin(m*820)*.5)*Math.exp(-m*48);
+        else if(kind==='clink') wave[i]=(Math.sin(m*13800)*.5+Math.sin(m*22600)*.32+noise*.1*Math.exp(-m*160))*Math.exp(-m*26);
+        else if(kind==='clang') wave[i]=(Math.sin(m*6900)*.4+Math.sin(m*18200)*.3+Math.sin(m*27000)*.2)*Math.exp(-m*9);
+        else if(kind==='fizz') wave[i]=noise*(.35+.65*Math.random())*Math.sin(Math.min(1,m*8)*1.57)*Math.exp(-m*3.2)*.7;
+        else if(kind==='splash') wave[i]=noise*Math.sin(Math.min(1,m*30)*1.57)*Math.exp(-m*13)*.8;
+        else {let v=noise*Math.exp(-m*11)*.55;for(const p of pings) if(m>p.at) v+=Math.sin((m-p.at)*p.f*6.283)*Math.exp(-(m-p.at)*p.d)*.2;wave[i]=v;}
+      }
+      const source=context.createBufferSource(), filter=context.createBiquadFilter(), envelope=context.createGain();
+      source.buffer=buffer;
+      filter.type=kind==='thud'?'lowpass':kind==='splash'?'bandpass':'highpass';
+      filter.frequency.value=kind==='thud'?700:kind==='splash'?1300:kind==='shatter'?1800:kind==='fizz'?3800:900;
+      envelope.gain.value=gain*(kind==='shatter'?.22:kind==='thud'?.2:kind==='fizz'?.07:.13);
+      source.connect(filter);filter.connect(envelope);envelope.connect(output);
+      source.onended=()=>{source.disconnect();filter.disconnect();envelope.disconnect();};
+      source.start(t);
+    },
     latch(open,distance=1.5) {
       if(!enabled || !context || distance>8) return;
       const t=context.currentTime;

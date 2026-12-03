@@ -64,6 +64,8 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
     if(plus.cap) keys.push(press('KeyC','C',plus.cap==='tapat'?'destapa':'tapa'));
     if(plus.free&&data.mix) keys.push(press('KeyR','R','agita'));
     if(data.pipette) keys.push(press('KeyF','F','expulsa la punta'));
+    if(plus.pour) keys.push(press('KeyZ','Z','aboca aquí'));
+    if(plus.loose) keys.push(press('KeyG','G','deixa anar'),press('KeyV','V',plus.charge?'força '+'▮'.repeat(1+Math.round(plus.charge*4)):'llança'));
     if(data.hand) keys.push(press('KeyQ','Q','torna al lloc'));
     const html=keys.join('');
     if(html!==hand.dataset.keys) {hand.dataset.keys=html;hand.querySelector('.fl-keys').innerHTML=html;}
@@ -184,7 +186,7 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
   // ——— Ajuda ———
   function renderHelp() {
     const rows=[['W A S D','caminar (Maj: més de pressa)'],['Ratolí','mirar · «Captura el ratolí» per moure’s com en un joc'],['Clic o E','agafar, deixar o fer servir allò que mires'],
-      ['Q','tornar al seu lloc el que tens a la mà'],['Roda','canviar la dosi o el volum'],['C','tapar o destapar'],['R','agitar el recipient · fregar les mans'],
+      ['Q','tornar al seu lloc el que tens a la mà'],['G','deixar anar el que tens a la mà (cau)'],['V','llançar-ho (mantén per fer més força) · amb la mà buida, empènyer'],['Z','abocar sobre la superfície que mires'],['X','ajupir-se o aixecar-se'],['Roda','canviar la dosi o el volum'],['C','tapar o destapar'],['R','agitar el recipient · fregar les mans'],
       ['F','expulsar la punta · treure la pera'],['Maj + clic','amb l’espàtula, deixar caure només una mica'],['Tab','magatzem'],['O','ajustos'],['H','aquesta ajuda']];
     drawer.innerHTML='<header><h2>Controls</h2><button type="button" data-close aria-label="Tanca">×</button></header>'+
       '<dl class="fl-help">'+rows.map(([k,text])=>'<dt><kbd>'+k+'</kbd></dt><dd>'+text+'</dd>').join('')+'</dl>'+

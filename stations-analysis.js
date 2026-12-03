@@ -324,9 +324,9 @@ window.makeLabAnalysisStations = (ctx) => {
   stationButton('gel','inspect','BANDES',.160,.257,-.257,.177,.061);
 
   return {
-    ph:{handle:phHandle,onRemove(item,api){probeDown(api,false);}},
-    spec:{handle:specHandle},
-    gel:{onRemove(item,api){
+    ph:{dock:bufferDock,probeDown,handle:phHandle,onRemove(item,api){probeDown(api,false);}},
+    spec:{slot:specSlot,handle:specHandle},
+    gel:{mount:gelMount,onRemove(item,api){
       api.value.wells={};
       api.state.migrated=false;
       gelDots(api.value,false);

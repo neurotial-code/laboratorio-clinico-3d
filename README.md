@@ -2,6 +2,6 @@
 
 Simulador web de prácticas de laboratorio clínico (Three.js). Sitio estático publicado con GitHub Pages.
 
-Versión: compilación del commit fuente `76490da` (ver `version.txt`).
+Versión: compilación del commit fuente `4171167` (ver `version.txt`).
 
 Three.js © sus autores, licencia MIT (`THREE-LICENSE.txt`).

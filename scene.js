@@ -368,7 +368,7 @@ window.createLaboratory = (canvas, options = {}) => {
     return button;
   }
   const stationContext={T,tools,m,grp,mesh,box,cyl,sign,material,stationButton,stationPart};
-  const free = window.createFreeLab({canvas,T,room,tools,worktops,obstacles,options:{...options,onPipetteSound:kind=>audio.pipette(kind)},centrifuge3D,stationContext});
+  const free = window.createFreeLab({canvas,T,room,tools,worktops,obstacles,options:{...options,onPipetteSound:kind=>audio.pipette(kind),onFreeSound:(kind,strength,distance)=>audio.impact(kind,strength,distance)},centrifuge3D,stationContext});
   canvas.addEventListener('contextmenu',e=>{if(free.active())e.preventDefault();});
   free.camera.fov=cfg.fov;free.setSensitivity?.(cfg.sens);
   // Oclusión ambiental en pantalla (SSAO propio, sin librerías externas): oscurece rincones, juntas y la base de los objetos.

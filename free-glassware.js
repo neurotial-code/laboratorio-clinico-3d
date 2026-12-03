@@ -6,10 +6,36 @@ window.labGlass = ({T,detail=1}) => {
   const clamp=T.MathUtils.clamp;
   const tr=text=>(window.labT||String)(text);
   const phys=(color,extra={})=>new T.MeshPhysicalMaterial({color,roughness:.4,...extra});
+  // Vidre: més opac i brillant on la paret es veu de cantó (Fresnel), transparent de cara. Sense cap passada extra.
+  const fresnel=(material,power,gain,glow)=>{
+    material.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
+        'float rimF=pow(1.0-abs(dot(normalize(normal),normalize(vViewPosition))),'+power.toFixed(2)+');\n'+
+        'diffuseColor.a=clamp(diffuseColor.a+rimF*'+gain.toFixed(2)+',0.0,1.0);\n'+
+        'outgoingLight+=rimF*vec3(.80,.95,.92)*'+glow.toFixed(2)+';\n#include <opaque_fragment>');
+    };
+    material.customProgramCacheKey=()=>'fresnel/'+power+'/'+gain+'/'+glow;
+    return material;
+  };
+  // Líquid: la superfície es manté horitzontal quan el recipient s'inclina i oneja quan es mou (uLevel: pendent x, pendent z, base, superfície).
+  const liquidMaterial=()=>{
+    const material=new T.MeshPhysicalMaterial({roughness:.08,clearcoat:.6,clearcoatRoughness:.1,envMapIntensity:1.3});
+    const level={value:new T.Vector4(0,0,0,1)}, rim={value:1};
+    material.userData.level=level;material.userData.rim=rim;
+    material.onBeforeCompile=shader=>{
+      shader.uniforms.uLevel=level;shader.uniforms.uRim=rim;
+      shader.vertexShader='uniform vec4 uLevel;\nuniform float uRim;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n'+
+        'float lw=clamp((position.y-uLevel.z)/max(1e-4,uLevel.w-uLevel.z),0.0,1.0);\n'+
+        'transformed.y=clamp(position.y+(uLevel.x*position.x+uLevel.y*position.z)*lw*lw,uLevel.z+(position.y-uLevel.z)*.12,max(uRim,position.y));');
+    };
+    material.customProgramCacheKey=()=>'liquid-level';
+    return material;
+  };
   const mats={
-    glass:phys(0xeaf7f6,{transparent:true,opacity:.2,roughness:.03,depthWrite:false,side:T.DoubleSide,clearcoat:1,clearcoatRoughness:.02,envMapIntensity:2.4,ior:1.5}),
-    amber:phys(0x8a4a12,{transparent:true,opacity:.72,roughness:.06,depthWrite:false,side:T.DoubleSide,clearcoat:1,envMapIntensity:1.8}),
-    plastic:phys(0xf2f6f4,{transparent:true,opacity:.42,roughness:.32,depthWrite:false,side:T.DoubleSide,clearcoat:.4}),
+    glass:fresnel(phys(0xeaf7f6,{transparent:true,opacity:.13,roughness:.03,depthWrite:false,side:T.DoubleSide,clearcoat:1,clearcoatRoughness:.02,envMapIntensity:2.6,ior:1.5}),2.4,.5,.16),
+    amber:fresnel(phys(0x8a4a12,{transparent:true,opacity:.66,roughness:.06,depthWrite:false,side:T.DoubleSide,clearcoat:1,envMapIntensity:1.9}),2.4,.3,.05),
+    plastic:fresnel(phys(0xf2f6f4,{transparent:true,opacity:.36,roughness:.32,depthWrite:false,side:T.DoubleSide,clearcoat:.4}),2.0,.3,.05),
     ldpe:phys(0xf4f6f1,{transparent:true,opacity:.62,roughness:.5,depthWrite:false,side:T.DoubleSide}),
     white:phys(0xf6f7f2,{roughness:.42,clearcoat:.35}),
     hdpe:phys(0xf1f2ec,{roughness:.55}),
@@ -181,26 +207,31 @@ window.labGlass = ({T,detail=1}) => {
     object.liq||=[];
     const layers=extra?[...object.layers,extra]:object.layers;
     let filled=0,index=0;
+    const topLayer=[...layers].reverse().find(layer=>layer.volume>1e-9);
     for(const layer of layers) {
       const shown=Math.max(0,Math.min(layer.volume,visible));
       visible-=shown;
       if(shown<=1e-9) continue;
-      const bulk=layer.solid?1.7:1;
+      const bulk=layer.solid?(Object.keys(layer.parts).some(kind=>chem.S[kind]?.ppt)?14:1.7):1;      // un precipitat és esponjós: ocupa molt més
       const ya=g.levelOf(filled), yb=g.levelOf(filled+shown*bulk);
       filled+=shown*bulk;
       let mesh=object.liq[index];
       if(!mesh) {
-        mesh=new T.Mesh(new T.BufferGeometry(),new T.MeshPhysicalMaterial({roughness:.08,clearcoat:.6,clearcoatRoughness:.1,envMapIntensity:1.3}));
+        mesh=new T.Mesh(new T.BufferGeometry(),liquidMaterial());mesh.frustumCulled=false;
         mesh.renderOrder=1;mesh.receiveShadow=true;
         object.body.add(mesh);object.liq[index]=mesh;
       }
-      const key=ya.toFixed(4)+'/'+yb.toFixed(4);
+      // Menisc: el líquid puja una mica per la paret (només la capa de dalt, i si el recipient no és massa estret).
+      const rb=g.radiusAt(yb), climb=layer===topLayer&&!layer.solid&&!object.opaqueWall?Math.min(.0024,rb*.14,(yb-ya)*.5):0;
+      const key=ya.toFixed(4)+'/'+yb.toFixed(4)+'/'+climb.toFixed(4);
       if(mesh.userData.key!==key) {
         const points=[[0,ya],[g.radiusAt(ya),ya]];
         for(const [r,y] of object.profile) if(y>ya+1e-5&&y<yb-1e-5) points.push([r,y]);
-        points.push([g.radiusAt(yb),yb],[0,yb]);
+        if(climb>1e-4) points.push([g.radiusAt(yb+climb),yb+climb],[rb*.955,yb+climb*.42],[rb*.89,yb+climb*.12],[rb*.78,yb],[0,yb]);
+        else points.push([rb,yb],[0,yb]);
         mesh.geometry.dispose();
-        mesh.geometry=lathe(points,Math.max(12,seg-6));
+        mesh.geometry=lathe(points,object.spec?.sides||Math.max(12,seg-6));
+        mesh.rotation.y=object.spec?.sides===4?Math.PI/4:0;
         mesh.userData.key=key;
       }
       const look=chem.look(layer.parts,layer.solid);
@@ -215,8 +246,15 @@ window.labGlass = ({T,detail=1}) => {
     }
     for(let i=index;i<object.liq.length;i++) object.liq[i].visible=false;
     object.surfaceY=g.levelOf(filled);
+    level(object,object.tilt?.x||0,object.tilt?.z||0);
   }
 
+  // Pendent de la superfície del líquid en coordenades del recipient (x, z): es manté fins que es torni a cridar.
+  function level(object,sx,sz) {
+    if(!object.liq) return;
+    const top=object.surfaceY||.01, rim=(object.spec?.height||object.height||1)*.985;
+    for(const mesh of object.liq) {const u=mesh.material.userData;if(!u.level) continue;u.level.value.set(sx,sz,0,top);u.rim.value=rim;}
+  }
   const inner=(points,shrink=.94)=>points.map(([r,y])=>[r*shrink,Math.max(y,points[0][1]+.0015)]);
   const steps=(capacity,count)=>{const out=[];for(let i=1;i<=count;i++)out.push(capacity*i/count);return out;};
   const units=v=>v>=1000?chem.num(v/1000)+'':chem.num(v);
@@ -314,6 +352,15 @@ window.labGlass = ({T,detail=1}) => {
       return {cap};
     }};
   }
+  // Cubeta d'espectrofotòmetre (secció quadrada, dues cares esmerilades).
+  function cuvette() {
+    const side=.056,H=.142,r=side/2*Math.SQRT2, outer=[[0,0],[r,0],[r,H]];
+    return {type:'owncuvette',capacity:3500,profile:inner(outer,.88),nominalY:H*.74,r:side/2,height:H,sides:4,name:'Cubeta d’espectrofotòmetre',build(body){
+      const wall=put(body,lathe(outer,4),mats.plastic);wall.rotation.y=Math.PI/4;
+      for(const x of [-1,1]) box(body,x*side*.5,H*.5,0,.0012,H*.92,side*.82,mats.ldpe);
+      box(body,0,.004,0,side*1.02,.008,side*1.02,mats.plastic);
+    }};
+  }
   function eppendorf(ml) {
     const [d,h]={.5:[8,30],1.5:[10.8,39],2:[10.8,40]}[ml];
     const r=d/2*B,H=h*B, outer=ml===2?tubeProfile(r,H):tubeProfile(r,H,.46);
@@ -332,19 +379,19 @@ window.labGlass = ({T,detail=1}) => {
       return {setCap(closed){hinge.rotation.x=closed?0:-2.3;}};
     }};
   }
-  function washBottle(kind,text,stripe,sub) {
+  function washBottle(kind,text,stripe,sub,hazard) {
     const r=37*G,H=165*G;
     const outer=[[0,0],[r*.94,0],[r,H*.03],[r,H*.66],[r*.9,H*.74],[r*.5,H*.84],[r*.46,H*.9]];
     return {type:'washbottle',capacity:500000,profile:inner(outer,.96),nominalY:H*.6,r,height:H*1.25,squirt:kind,name:text,build(body){
       put(body,lathe(outer),mats.ldpe);
-      cyl(body,0,H*.93,0,r*.56,H*.07,stripe==='#c8283a'?mats.red:stripe==='#e8742a'?mats.orange:stripe==='#d0b21c'?mats.yellow:mats.blue);
+      cyl(body,0,H*.93,0,r*.56,H*.07,stripe==='#c8283a'?mats.red:stripe==='#e8742a'?mats.orange:stripe==='#d0b21c'?mats.yellow:stripe==='#2f9a63'?mats.bio:mats.blue);
       const curve=new T.CatmullRomCurve3([[0,H*.06,0],[0,H*.96,0],[0,H*1.13,0],[.012,H*1.2,.012],[.05,H*1.2,.05],[.085,H*1.12,.085]].map(p=>new T.Vector3(...p)));
       put(body,new T.TubeGeometry(curve,24,.0042,8),mats.ldpe);
-      label(body,{text,sub,radius:r,y:H*.36,height:H*.34,stripe,hazard:kind==='ethanol'?'flame':kind==='bleach'?'corrosive':null});
+      label(body,{text,sub,radius:r,y:H*.36,height:H*.34,stripe,hazard:hazard||(kind==='ethanol'?'flame':kind==='bleach'?'corrosive':null)});
       return {nozzle:new T.Vector3(.085,H*1.12,.085)};
     }};
   }
-  function dropper(kind,text) {
+  function dropper(kind,text,sub) {
     const r=16.5*G*1.25,H=70*G*1.25;
     const outer=[[0,0],[r*.92,0],[r,H*.04],[r,H*.6],[r*.55,H*.74],[r*.52,H*.84]];
     const tint='#'+chem.S[kind].color.toString(16).padStart(6,'0');
@@ -352,7 +399,7 @@ window.labGlass = ({T,detail=1}) => {
       put(body,lathe(outer),kind==='oil'?mats.glass:mats.amber);
       cyl(body,0,H*.89,0,r*.62,H*.11,mats.black);
       ball(body,0,H*1.04,0,r*.42,mats.rubber).scale.set(1,1.5,1);
-      label(body,{text,sub:kind==='oil'?'n = 1,515':'colorant',radius:r,y:H*.32,height:H*.42,arc:2.4,stripe:tint});
+      label(body,{text,sub:sub||(kind==='oil'?'n = 1,515':'colorant'),radius:r,y:H*.32,height:H*.42,arc:2.4,stripe:tint});
     }};
   }
   function jar(kind,text,sub) {
@@ -487,7 +534,7 @@ window.labGlass = ({T,detail=1}) => {
     }};
   }
 
-  return {compact,T,mats,G,B,gauge,refresh,printed,label,put,cyl,box,ring,ball,lathe,
-    beaker,cylinder,flask,erlenmeyer,testTube,bloodTube,falcon,eppendorf,washBottle,dropper,jar,weighBoat,funnel,
+  return {compact,T,mats,G,B,gauge,refresh,level,printed,label,put,cyl,box,ring,ball,lathe,
+    beaker,cylinder,flask,erlenmeyer,testTube,bloodTube,falcon,eppendorf,cuvette,washBottle,dropper,jar,weighBoat,funnel,
     spatula,pasteur,serological,pump,rod,marker,lensPaper,coverslips,filterPack,slideBox,rack};
 };

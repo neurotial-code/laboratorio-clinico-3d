@@ -133,6 +133,105 @@
     });
   }
 
+  // ——— Preparacions pròpies (mode lliure): es dibuixen segons el que hi ha realment a la gota ———
+  const css=(hex,a)=>'rgba('+(hex>>16&255)+','+(hex>>8&255)+','+(hex&255)+','+a+')';
+  // Llevats: cèl·lules ovalades amb gemmes; amb blau de metilè, les mortes es tenyeixen.
+  function yeast(c,view,power,stain,all) {
+    scatter(view,9,100,(x,y,i,j)=>{
+      if(rnd(i,j,101)<.35) return;
+      const r=1.9+rnd(i,j,102)*.9, turn=rnd(i,j,103)*TAU, dead=stain&&(all||rnd(i,j,104)<.22);
+      c.fillStyle=dead?css(stain,.75):'rgba(232,226,196,.55)';c.strokeStyle=dead?css(stain,.9):'rgba(120,112,80,.8)';c.lineWidth=.3;
+      c.beginPath();c.ellipse(x,y,r,r*.8,turn,0,TAU);c.fill();c.stroke();
+      if(rnd(i,j,105)<.4) {const b=r*.5;c.beginPath();c.ellipse(x+Math.cos(turn)*(r+b*.7),y+Math.sin(turn)*(r+b*.7),b,b*.85,turn,0,TAU);c.fill();c.stroke();}
+      if(power>=40&&!dead) {c.fillStyle='rgba(150,150,120,.5)';c.beginPath();c.arc(x-r*.25,y+r*.1,r*.3,0,TAU);c.fill();}
+    });
+  }
+  // Epidermis de ceba: cèl·lules allargades en maó, paret fina i nucli.
+  function onion(c,view,power,stain) {
+    const w=46,h=15;
+    const x0=Math.floor((view.x-view.r)/w)-1, x1=Math.ceil((view.x+view.r)/w)+1, y0=Math.floor(-view.r/h)-1, y1=Math.ceil(view.r/h)+1;
+    for(let j=y0;j<=y1;j++) for(let i=x0;i<=x1;i++) {
+      const ox=(j&1)*w*.5+(rnd(j,7,110)-.5)*8, x=i*w+ox, y=j*h, ww=w*(.9+rnd(i,j,111)*.2);
+      c.fillStyle=stain?css(stain,.1):'rgba(236,232,214,.2)';c.strokeStyle=stain?css(stain,.55):'rgba(128,122,96,.55)';c.lineWidth=.5;
+      c.beginPath();c.moveTo(x+3,y);c.lineTo(x+ww-3,y+rnd(i,j,112));c.lineTo(x+ww,y+h/2);c.lineTo(x+ww-3,y+h);c.lineTo(x+3,y+h);c.lineTo(x,y+h/2);c.closePath();c.fill();c.stroke();
+      const nx=x+ww*(.25+rnd(i,j,113)*.5), ny=y+h*(.3+rnd(i,j,114)*.4);
+      c.fillStyle=stain?css(stain,.85):'rgba(150,144,112,.45)';c.beginPath();c.ellipse(nx,ny,2.1,1.6,0,0,TAU);c.fill();
+      if(power>=40) {c.fillStyle=stain?css(stain,1):'rgba(110,104,80,.7)';c.beginPath();c.arc(nx+.4,ny-.2,.5,0,TAU);c.fill();}
+    }
+  }
+  // Grànuls de midó; amb lugol, blau negrós.
+  function starch(c,view,power,iodine) {
+    scatter(view,14,120,(x,y,i,j)=>{
+      if(rnd(i,j,121)<.3) return;
+      const r=1.6+rnd(i,j,122)*2.6;
+      c.fillStyle=iodine?'rgba(26,24,74,.85)':'rgba(240,240,232,.5)';c.strokeStyle=iodine?'rgba(12,10,40,.9)':'rgba(130,130,120,.7)';c.lineWidth=.3;
+      c.beginPath();c.ellipse(x,y,r,r*.78,rnd(i,j,123)*TAU,0,TAU);c.fill();c.stroke();
+      if(power>=40&&!iodine) {c.strokeStyle='rgba(130,130,120,.4)';c.beginPath();c.ellipse(x,y,r*.55,r*.4,0,0,TAU);c.stroke();}
+    });
+  }
+  // Cristalls d'una gota assecada: cubs de sal, rombes blaus de sulfat de coure, feixos d'agulles.
+  function crystals(c,view,power,parts) {
+    const kinds=[['nacl','rgba(250,250,246,.8)','rgba(90,90,84,.85)'],['cuso4','rgba(40,124,224,.75)','rgba(16,60,140,.9)'],['glucose','rgba(250,250,240,.7)','rgba(120,116,96,.8)'],
+      ['bicarb','rgba(246,246,240,.7)','rgba(120,120,110,.8)'],['acetate','rgba(246,246,240,.7)','rgba(120,120,110,.8)']].filter(([kind])=>parts[kind]>0);
+    kinds.forEach(([kind,fill,line],n)=>scatter(view,22,130+n*7,(x,y,i,j)=>{
+      if(rnd(i,j,131+n)<.35) return;
+      const s=2.2+rnd(i,j,132+n)*4.2;
+      c.save();c.translate(x,y);c.rotate(rnd(i,j,133+n)*TAU);c.fillStyle=fill;c.strokeStyle=line;c.lineWidth=.4;
+      if(kind==='nacl') {
+        c.fillRect(-s,-s,2*s,2*s);c.strokeRect(-s,-s,2*s,2*s);c.strokeRect(-s*.55,-s*.55,s*1.1,s*1.1);
+        c.beginPath();for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,1]]) {c.moveTo(a*s,b*s);c.lineTo(a*s*.55,b*s*.55);}c.stroke();
+      } else if(kind==='cuso4') {c.beginPath();c.moveTo(-s*1.3,0);c.lineTo(-s*.3,-s*.8);c.lineTo(s*1.3,0);c.lineTo(s*.3,s*.8);c.closePath();c.fill();c.stroke();}
+      else for(let k=0;k<7;k++) {c.rotate(TAU/7);c.fillRect(0,-.35,s*1.8,.7);}
+      c.restore();
+    }));
+  }
+  // Precipitats amorfs.
+  function specks(c,view,color) {
+    scatter(view,7,140,(x,y,i,j)=>{
+      if(rnd(i,j,141)<.5) return;
+      c.fillStyle=css(color,.5+rnd(i,j,142)*.4);
+      for(let k=0;k<4;k++) {c.beginPath();c.arc(x+(rnd(i+k,j,143)-.5)*4,y+(rnd(i,j+k,144)-.5)*4,.4+rnd(i,k,145)*.9,0,TAU);c.fill();}
+    });
+  }
+  // Bombolles d'aire atrapades sota el cobreobjectes.
+  function airBubbles(c,view) {
+    scatter(view,150,150,(x,y,i,j)=>{
+      if(rnd(i,j,151)<.55) return;
+      const r=9+rnd(i,j,152)*16;
+      c.strokeStyle='rgba(30,30,30,.85)';c.lineWidth=2.4;c.beginPath();c.arc(x,y,r,0,TAU);c.stroke();
+      c.strokeStyle='rgba(255,255,255,.6)';c.lineWidth=.8;c.beginPath();c.arc(x,y,r-2.2,0,TAU);c.stroke();
+    });
+  }
+  const OWN='Preparació pròpia';
+  const STAINS=['giemsa','mblue','cviolet','safranin','fuchsin','mgreen','eosin','lugol','nigrosin','morange','tartrazine','red','blue'];
+  function own(c,view,power,o) {
+    const S=window.labChem.S, parts=o.parts||{}, total=Object.values(parts).reduce((a,b)=>a+b,0);
+    if(total<=0) {c.fillStyle='rgba(250,250,246,.3)';c.fillRect(-240,-240,480,480);return;}
+    const stainKind=STAINS.filter(kind=>parts[kind]>0).sort((a,b)=>parts[b]-parts[a])[0];
+    const stain=stainKind?S[stainKind].color:0;
+    const look=window.labChem.look(parts,false);
+    c.fillStyle='rgba('+(look.r*255|0)+','+(look.g*255|0)+','+(look.b*255|0)+','+Math.min(.45,.08+look.depth*.5)+')';c.fillRect(-240,-240,480,480);
+    if(parts.onion>0) onion(c,view,power,stain);
+    if(parts.blood>0) {
+      if(o.smear) {
+        blood(c,view,power);
+        if(!['giemsa','mblue','eosin','cviolet'].includes(stainKind)) {c.fillStyle='rgba(246,236,226,.45)';c.fillRect(-240,-240,480,480);}     // sense tinció: poc contrast
+      } else {
+        // Gota gruixuda: hematies apilats, no es distingeixen cèl·lules soltes.
+        for(let k=0;k<3;k++) {c.save();c.translate(k*1.7,k*1.3);blood(c,view,power);c.restore();}
+        c.fillStyle='rgba(150,30,40,.28)';c.fillRect(-240,-240,480,480);
+      }
+    }
+    if(parts.hemolysate>0) scatter(view,6,160,(x,y,i,j)=>{if(rnd(i,j,161)<.4) return;c.strokeStyle='rgba(200,120,128,.3)';c.lineWidth=.3;c.beginPath();c.arc(x,y,2.2,0,TAU);c.stroke();});
+    if(parts.yeast>0) yeast(c,view,power,stainKind==='mblue'?stain:0);
+    if(parts.yeastx>0) yeast(c,view,power,stainKind==='mblue'?stain:0,true);     // llevat mort: es tenyeix tot amb blau de metilè
+    if(parts.urine>0) urine(c,view,power);
+    if(parts.starch>0) starch(c,view,power,parts.lugol>0);
+    for(const kind of ['agcl','cuoh2','cu2o','coag']) if(parts[kind]>0) specks(c,view,S[kind].color);
+    if(o.dried) crystals(c,view,power,parts);
+    else if(o.cover) airBubbles(c,view);
+  }
+
   const fields={
     'Frotis de sang':blood,
     'Bacteris grampositius':gramPositive,
@@ -141,7 +240,7 @@
   };
 
   window.labScopeDraw=(c,d,power)=>{
-    const draw=fields[d.sample];
+    const draw=d.sample===OWN?(c,view,power)=>own(c,view,power,d.own||{}):fields[d.sample];
     if(!draw) return false;
     const magnification=Math.sqrt(power/4);
     draw(c,{x:d.shift*2/magnification,r:225/magnification+14},power);
@@ -149,13 +248,15 @@
   };
 
   window.labScopePost=(c,d,canvas)=>{
-    if(!fields[d.sample]) return;
+    if(!fields[d.sample]&&d.sample!==OWN) return;
+    // Una gota en fresc sense cobreobjectes no es pot enfocar bé a partir de 40×.
+    const loose=d.sample===OWN&&d.own&&!d.own.cover&&!d.own.dried&&!d.own.smear&&Number.parseInt(d.power)>=40;
     const size=canvas.width, dry=d.power==='100×'&&!d.oil, smeared=d.oil&&d.power!=='100×';
-    if(!dry&&!smeared) return;
+    if(!dry&&!smeared&&!loose) return;
     // Sense oli a 100× (o amb oli sota un objectiu sec) la imatge perd nitidesa i contrast.
     const copy=document.createElement('canvas');copy.width=copy.height=size;
     copy.getContext('2d').drawImage(canvas,0,0);
-    c.save();c.filter='blur('+(dry?5:7)+'px)';c.drawImage(copy,0,0);c.filter='none';
+    c.save();c.filter='blur('+(dry?5:smeared?7:4)+'px)';c.drawImage(copy,0,0);c.filter='none';
     c.fillStyle=dry?'rgba(250,244,220,.34)':'rgba(240,232,190,.42)';c.fillRect(0,0,size,size);
     c.restore();
   };

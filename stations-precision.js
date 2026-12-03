@@ -189,10 +189,13 @@ window.makeLabPrecisionStations = ({T,tools,m,grp,mesh,box,cyl,sign,material,sta
       } else api.note('Agafa una de les preparacions de la poiata i porta-la a la platina.');
       return;
     }
-    if(api.held.type!=='scope-slide') {api.note('Utilitza un portaobjectes del microscopi.');return;}
+    const own=api.free&&api.held.type==='ownslide';
+    if(api.held.type!=='scope-slide'&&!own) {api.note('Utilitza un portaobjectes del microscopi.');return;}
     if(api.mounted('slide')) {api.note('Retira el portaobjectes que ja és a la platina.');return;}
-    const specimen=specimenNames[Number(api.held.id.at(-1))];
+    const specimen=own?'Preparació pròpia':specimenNames[Number(api.held.id.at(-1))];
+    const info=own?api.held.info():null;
     if(api.mount('slide',slideAnchor)===false)return;
+    api.value.own=info;
     api.state.oil=false;
     api.value.sample=specimen;
     api.value.focus=28;

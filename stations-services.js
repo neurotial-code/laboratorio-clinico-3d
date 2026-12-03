@@ -455,8 +455,8 @@ window.makeLabServiceStations = ({
     if(successful(api.run(actions[key]))) caseScreen({point:'PUNT VIRTUAL',collect:'MOSTRA SIMULADA',label:api.value.code}[key]);
   }
   return {
-    autoclave:{handle:autoclave},
-    hood:{handle:hood},
+    autoclave:{handle:autoclave,anchor:ovenAnchor,read:ovenRead,led(busy){ovenLed.material=busy?amber:green;}},
+    hood:{handle:hood,anchor:cabinetAnchor},
     sink:{handle:sink},
     tray:{handle:tray},
     waste:{handle:waste},

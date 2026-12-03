@@ -97,6 +97,7 @@ window.decorateLabRoom = ({T,room,m,grp,mesh,cyl,sign,material}) => {
   for(const key of ['map','bumpMap','roughnessMap','bumpScale','roughness']) m.side[key]=m.wall[key];
   m.side.needsUpdate=true;
   m.dark.clearcoat=.55;m.dark.clearcoatRoughness=.18;
+  m.floor.clearcoat=.32;m.floor.clearcoatRoughness=.3;m.floor.envMapIntensity=1.25;   // terra polit: reflecteix les lluminàries
 
   detail(fixtures,0,1.19,-4.081,13.54,.56,.035,tile);
   for(let x=-6.44;x<6.65;x+=.73) detail(fixtures,x,1.21,-4.058,.011,.52,.008,panel);
