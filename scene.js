@@ -555,11 +555,12 @@ window.createLaboratory = (canvas, options = {}) => {
     last=now;
     // Mesura de rendiment i resolució adaptativa (només en primera persona).
     stat.frames++;
+    if(!walkingNow) stat.enter=0; else if(!stat.enter) stat.enter=now;   // els primers segons compilen shaders: no compten per a l'ajust automàtic
     if(now-stat.since>=1000) {
       stat.fps=Math.round(stat.frames*1000/(now-stat.since));stat.frames=0;stat.since=now;
-      if(walkingNow&&cfg.auto&&!document.hidden) {
+      if(walkingNow&&cfg.auto&&!document.hidden&&now-stat.enter>8000) {
         const goal=Math.min(cfg.fps||60,60);
-        if(stat.fps<goal*.6){stat.slow++;stat.fast=0;} else if(stat.fps>goal*.92){stat.fast++;stat.slow=0;} else stat.slow=stat.fast=0;
+        if(stat.fps<goal*.6){stat.slow++;stat.fast=0;} else if(stat.fps>goal*.8){stat.fast++;stat.slow=0;} else stat.slow=stat.fast=0;
         // Si baixar la resolució no dona fotogrames (el límit és la CPU, no la gràfica), es desfà i no s'hi insisteix.
         if(stat.check&&--stat.check===0&&stat.fps<stat.before*1.12) {autoScale=stat.prev;stat.cpu=true;stat.slow=0;resize();}
         if(stat.slow>=2&&autoScale>.5&&!stat.cpu&&!stat.check) {stat.before=stat.fps;stat.prev=autoScale;autoScale=Math.max(.5,autoScale*.85);stat.slow=0;stat.check=2;resize();}
