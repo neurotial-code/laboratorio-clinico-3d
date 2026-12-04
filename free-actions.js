@@ -1539,6 +1539,38 @@ window.extendFreeLab = fx => {
   }
 
   // ——— Activació, retorn al lloc i reinici ———
+  // ——— Buscador de material: el que es busca apareix directament a la mà; el que hi havia torna al seu lloc ———
+  const NOT_FINDABLE=new Set(['puddle','shards','towel']);
+  const findable=o=>!o.gone&&!NOT_FINDABLE.has(o.type)&&(mine.includes(o)||o.kind==='pipette'||o.type==='scope-slide');
+  const inside=o=>Boolean(o.installation)||o.slot!=null;
+  function catalog() {
+    return samples.filter(findable).map(o=>({id:o.id,name:o.name,type:o.type||o.kind,fixed:Boolean(o.fixed),held:fx.state.held===o,busy:inside(o)}));
+  }
+  const USE_FIXED=new Set(['gloves','coat','goggles','paper']);
+  function take(name) {
+    const same=samples.filter(o=>findable(o)&&o.name===name);
+    if(!same.length) return {ok:false};
+    const held=fx.state.held;
+    if(same.includes(held)) {note('Ja tens '+name+' a la mà.');return {ok:true,id:held.id};}
+    // Primer el que és lliure a la poiata; després el que és en una gradeta, dins la nevera o la cabina, o ple.
+    const score=o=>(inside(o)?100:0)+(o.place?20:0)+(o.attachedTo?10:0)+(o.holder?1:0)+(o.kind==='vessel'&&total(o)>0?3:0);
+    const o=[...same].sort((a,b)=>score(a)-score(b))[0];
+    if(inside(o)) {note('Ara mateix tots els exemplars de «'+name+'» són dins d’un equip. Treu-ne un abans.');return {ok:false};}
+    if(o.fixed&&!USE_FIXED.has(o.type)) return {ok:false,go:o.id};             // garrafa, papereres, placa: t'hi portem
+    if(held) {
+      fx.release();
+      if(fx.state.held) {note('Acaba primer el que estàs fent amb '+held.name+'.');return {ok:false};}
+    }
+    if(o.fixed) {use({object:o,distance:1});return {ok:true,used:true,id:o.id};}  // bata, guants, ulleres, paper
+    if(o.type==='funnel'&&o.onVessel) liftFunnel(o);
+    if(o.holder) unseat(o);
+    if(o.attachedTo) detachPump(o.attachedTo);
+    fx.setHeld(o);
+    if(fx.state.held!==o) {note('Ara no es pot agafar '+name+'.');return {ok:false};}
+    if(o.freeOnly) checkEpi(o);
+    note(name+' a la mà.'+(held?' '+held.name+' torna al seu lloc.':''));
+    return {ok:true,id:o.id};
+  }
   function onHold(object,previous) {
     if(object?.place) delete object.place;
     if(previous?.freeOnly&&previous!==object) {
@@ -1622,6 +1654,7 @@ window.extendFreeLab = fx => {
     events:[],epi,wash,hands,mine,chem,
     find:id=>samples.find(o=>o.id===id),
     list:()=>mine.filter(o=>!o.gone&&o.type!=='puddle').map(o=>({id:o.id,name:o.name,type:o.type,kind:o.kind,fixed:Boolean(o.fixed)})),
+    catalog,take,
     hold(id){const o=api.find(id);if(!o)return false;if(fx.state.held)fx.release();if(o.onVessel)liftFunnel(o);if(o.holder)unseat(o);fx.setHeld(o);return true;},
     useOn(id,event){const o=api.find(id);return use({object:o,distance:1},event);},
     useTool(tool,key,event){return use({tool,station:key?{key}:null,distance:1},event);},

@@ -6,9 +6,9 @@ window.createLaboratory = (canvas, options = {}) => {
   const LEVELS={
     baixa:{ratio:.7,cap:1,shadow:1024,ao:false,fps:60,shadowEvery:3},
     mitjana:{ratio:1,cap:1.25,shadow:2048,ao:false,fps:60,shadowEvery:2},
-    alta:{ratio:1,cap:2,shadow:4096,ao:true,fps:60,shadowEvery:1},
-    ultra:{ratio:1.5,cap:3,shadow:4096,ao:true,fps:60,shadowEvery:1},
-    '4k':{ratio:0,cap:3.2,shadow:4096,ao:true,fps:60,shadowEvery:1}
+    alta:{ratio:1,cap:2,shadow:4096,ao:true,post:true,fps:60,shadowEvery:1},
+    ultra:{ratio:1.5,cap:3,shadow:4096,ao:true,post:true,fps:60,shadowEvery:1},
+    '4k':{ratio:0,cap:3.2,shadow:4096,ao:true,post:true,fps:60,shadowEvery:1}
   };
   const cfg=(()=>{
     let saved={};try{if(!new URLSearchParams(location.search).get('calidad'))saved=JSON.parse(localStorage.getItem('lab3d-ajustos')||'{}');}catch{}
@@ -52,6 +52,17 @@ window.createLaboratory = (canvas, options = {}) => {
   const fill = new T.DirectionalLight(0xffeedd,.28);
   fill.position.set(6,4,6);
   room.add(ambient,sun,windowLight,fill);
+  const ceilingLights=[];
+  for(const x of [-4.25,0,4.25]) for(const z of [-1.8,1.75]) {
+    const light=new T.SpotLight(0xf3f7ff,4,7.5,1.25,1,2);
+    light.position.set(x,2.86,z);light.target.position.set(x,0,z);
+    room.add(light,light.target);ceilingLights.push(light);
+  }
+  // Amb llum dels fluorescents de veritat, l'ambient pla i el «sol» s'abaixen: més contrast i ombres més creïbles.
+  const lightingFor=rich=>{
+    ceilingLights.forEach(light=>{light.visible=rich;});room.userData.lights={ceilingLights,ambient,sun,fill,windowLight};
+    ambient.intensity=rich?.36:.62;sun.intensity=rich?1.85:2.35;fill.intensity=rich?.2:.28;
+  };
   const audio = window.createLabAudio();
 
   function buildReflections() {
@@ -344,6 +355,40 @@ window.createLaboratory = (canvas, options = {}) => {
   ];
   const decor = window.decorateLabRoom({T,room,m,grp,mesh,box,cyl,sign,material});
   buildReflections();
+  const probeEnv=room.environment;
+  let roomEnv=null;
+  const mirrored=new Set();
+  function roomReflections(on) {
+    if(on) {
+      if(!captureRoom()) return;
+      room.traverse(o=>{
+        if(!o.isMesh) return;
+        for(const mt of Array.isArray(o.material)?o.material:[o.material]) {
+          if(!mt||mt.envMap||!('metalness' in mt)) continue;
+          if(mt.metalness>.5||(mt.transparent&&mt.opacity<.7)) {mt.envMap=roomEnv;mt.userData.envI=mt.envMapIntensity;if(mt.transparent)mt.envMapIntensity*=.6;mt.needsUpdate=true;mirrored.add(mt);}
+        }
+      });
+    } else {
+      for(const mt of mirrored) {mt.envMap=null;if(mt.userData.envI!=null)mt.envMapIntensity=mt.userData.envI;mt.needsUpdate=true;}
+      mirrored.clear();
+    }
+  }
+  function captureRoom() {
+    if(roomEnv) return roomEnv;
+    try {
+      const cubeTarget=new T.WebGLCubeRenderTarget(256,{type:T.HalfFloatType});
+      const cube=new T.CubeCamera(.08,40,cubeTarget);
+      cube.position.set(0,1.45,.9);room.add(cube);
+      const hiddenNow=[];room.traverse(o=>{if(o.userData.noProbe&&o.visible){o.visible=false;hiddenNow.push(o);}});
+      cube.update(renderer,room);
+      hiddenNow.forEach(o=>{o.visible=true;});room.remove(cube);
+      const generator=new T.PMREMGenerator(renderer);
+      roomEnv=generator.fromCubemap(cubeTarget.texture).texture;
+      generator.dispose();cubeTarget.dispose();
+      room.userData.envs={probe:probeEnv,room:roomEnv};
+    } catch(error) {console.warn('Reflexos de la sala no disponibles.',error);roomEnv=probeEnv;}
+    return roomEnv;
+  }
   const centrifugeDistance = () => free.active()?free.camera.position.distanceTo(centrifuge.position):3.1;
   const centrifuge3D = {
     rotor,wells,
@@ -381,7 +426,7 @@ window.createLaboratory = (canvas, options = {}) => {
   const kernel=[];
   for(let i=0;i<16;i++){const v=new T.Vector3(Math.random()*2-1,Math.random()*2-1,Math.random()*.85+.15).normalize();const k=(i+1)/16;v.multiplyScalar((.15+.85*k*k)*(Math.random()*.4+.6));kernel.push(v);}
   const aoMaterial = new T.ShaderMaterial({
-    uniforms:{tDepth:{value:depthTarget.depthTexture},proj:{value:new T.Matrix4()},projInv:{value:new T.Matrix4()},texel:{value:new T.Vector2()},radius:{value:.16},kernel:{value:kernel}},
+    uniforms:{tDepth:{value:depthTarget.depthTexture},proj:{value:new T.Matrix4()},projInv:{value:new T.Matrix4()},texel:{value:new T.Vector2()},radius:{value:.22},kernel:{value:kernel}},
     vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader:`varying vec2 vUv;uniform sampler2D tDepth;uniform mat4 proj,projInv;uniform vec2 texel;uniform float radius;uniform vec3 kernel[16];
       vec3 viewPos(vec2 uv){float d=texture2D(tDepth,uv).x;vec4 c=projInv*vec4(uv*2.-1.,d*2.-1.,1.);return c.xyz/c.w;}
@@ -422,6 +467,107 @@ window.createLaboratory = (canvas, options = {}) => {
     blending:T.CustomBlending,blendEquation:T.AddEquation,blendSrc:T.DstColorFactor,blendDst:T.ZeroFactor
   });
   const composeScene=new T.Scene();composeScene.add(new T.Mesh(quadGeo,compose));
+  // ——— Postprocés HDR (alta, ultra, 4K) ———
+  // L'escena es dibuixa una sola vegada en un búfer HDR amb MSAA 4×; d'aquest mateix pas surt la profunditat per a l'oclusió
+  // (abans calia tornar a dibuixar tota l'escena), i al final: nitidesa, oclusió, resplendor dels punts de llum (bloom),
+  // mapatge de tons, gradació de color, viñeta i un gra molt fi. Tot és feina de la gràfica: no afegeix crides de dibuix.
+  const canPost = renderer.capabilities.isWebGL2 && (renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float'));
+  let postOn = canPost && Boolean(cfg.post);
+  const hdrTarget = new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,samples:4,depthTexture:new T.DepthTexture(1,1)});
+  const halfFloat = () => new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false});
+  const bloomDown = [halfFloat(),halfFloat(),halfFloat(),halfFloat(),halfFloat()];
+  const bloomUp = [halfFloat(),halfFloat(),halfFloat(),halfFloat()];
+  const quadVert = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
+  const pass = (fragmentShader,uniforms) => new T.ShaderMaterial({uniforms,vertexShader:quadVert,fragmentShader,depthTest:false,depthWrite:false,toneMapped:false});
+  const bloomPrefilter = pass(`varying vec2 vUv;uniform sampler2D tSrc;uniform vec2 texel;uniform float threshold,knee;
+    void main(){
+      vec3 c=(texture2D(tSrc,vUv+texel*vec2(-1.,-1.)).rgb+texture2D(tSrc,vUv+texel*vec2(1.,-1.)).rgb+texture2D(tSrc,vUv+texel*vec2(-1.,1.)).rgb+texture2D(tSrc,vUv+texel*vec2(1.,1.)).rgb)*.25;
+      c=min(c,vec3(24.));
+      float br=max(c.r,max(c.g,c.b));
+      float soft=clamp(br-threshold+knee,0.,2.*knee);soft=soft*soft/(4.*knee+1e-4);
+      gl_FragColor=vec4(c*max(soft,br-threshold)/max(br,1e-4),1.);
+    }`,{tSrc:{value:null},texel:{value:new T.Vector2()},threshold:{value:1.25},knee:{value:.6}});
+  const bloomDownPass = pass(`varying vec2 vUv;uniform sampler2D tSrc;uniform vec2 texel;
+    void main(){
+      vec3 a=texture2D(tSrc,vUv).rgb*.5;
+      a+=(texture2D(tSrc,vUv+texel*vec2(-1.,-1.)).rgb+texture2D(tSrc,vUv+texel*vec2(1.,-1.)).rgb+texture2D(tSrc,vUv+texel*vec2(-1.,1.)).rgb+texture2D(tSrc,vUv+texel*vec2(1.,1.)).rgb)*.125;
+      gl_FragColor=vec4(a,1.);
+    }`,{tSrc:{value:null},texel:{value:new T.Vector2()}});
+  const bloomUpPass = pass(`varying vec2 vUv;uniform sampler2D tLow,tHigh;uniform vec2 texel;
+    void main(){
+      vec3 a=texture2D(tLow,vUv).rgb*.25;
+      a+=(texture2D(tLow,vUv+vec2(texel.x,0.)).rgb+texture2D(tLow,vUv-vec2(texel.x,0.)).rgb+texture2D(tLow,vUv+vec2(0.,texel.y)).rgb+texture2D(tLow,vUv-vec2(0.,texel.y)).rgb)*.125;
+      a+=(texture2D(tLow,vUv+texel).rgb+texture2D(tLow,vUv-texel).rgb+texture2D(tLow,vUv+vec2(texel.x,-texel.y)).rgb+texture2D(tLow,vUv+vec2(-texel.x,texel.y)).rgb)*.0625;
+      gl_FragColor=vec4(a+texture2D(tHigh,vUv).rgb,1.);
+    }`,{tLow:{value:null},tHigh:{value:null},texel:{value:new T.Vector2()}});
+  const finalPass = new T.ShaderMaterial({
+    uniforms:{tColor:{value:hdrTarget.texture},tDepth:{value:hdrTarget.depthTexture},tAO:{value:aoTarget.texture},tBloom:{value:bloomUp[0].texture},
+      texel:{value:new T.Vector2()},aoTexel:{value:new T.Vector2()},useAO:{value:1},aoStrength:{value:1},bloom:{value:.09},sharp:{value:.32},
+      near:{value:.05},far:{value:60},time:{value:0},grain:{value:.010},debug:{value:0}},
+    vertexShader:quadVert,
+    fragmentShader:`varying vec2 vUv;uniform sampler2D tColor,tDepth,tAO,tBloom;uniform vec2 texel,aoTexel;uniform float useAO,aoStrength,bloom,sharp,near,far,time,grain,debug;
+      float lin(float d){return near*far/(far-d*(far-near));}
+      float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+      void main(){
+        vec3 c=texture2D(tColor,vUv).rgb;
+        vec3 n=texture2D(tColor,vUv+vec2(texel.x,0.)).rgb+texture2D(tColor,vUv-vec2(texel.x,0.)).rgb+texture2D(tColor,vUv+vec2(0.,texel.y)).rgb+texture2D(tColor,vUv-vec2(0.,texel.y)).rgb;
+        c=max(c+sharp*(c-n*.25),vec3(0.));
+        if(useAO>.5){
+          // Desenfocament de l'oclusió que respecta les vores (no s'escampa d'un objecte al fons).
+          float z0=lin(texture2D(tDepth,vUv).x),sum=0.,wsum=0.;
+          for(int x=0;x<4;x++)for(int y=0;y<4;y++){
+            vec2 o=(vec2(float(x),float(y))-1.5)*aoTexel;
+            float w=exp(-abs(lin(texture2D(tDepth,vUv+o).x)-z0)/(.03*z0+.01));
+            sum+=texture2D(tAO,vUv+o).r*w;wsum+=w;
+          }
+          c*=mix(1.,sum/max(wsum,1e-4),aoStrength);
+          if(debug>.5){gl_FragColor=vec4(vec3(sum/max(wsum,1e-4)),1.);return;}
+        }
+        c+=texture2D(tBloom,vUv).rgb*bloom;
+        gl_FragColor=vec4(c,1.);
+        #include <tonemapping_fragment>
+        vec3 g=gl_FragColor.rgb;
+        float l=dot(g,vec3(.2126,.7152,.0722));
+        g=mix(vec3(l),g,1.07);                                  // una mica més de color
+        g=mix(g,g*g*(3.-2.*g),.14);                             // corba S suau: més contrast al mig
+        g*=vec3(1.012,1.,.985);                                 // to lleugerament càlid de llum de laboratori
+        vec2 q=vUv-.5;g*=1.-.24*smoothstep(.22,.9,dot(q,q)*2.2);  // viñeta
+        gl_FragColor=vec4(clamp(g,0.,1.),1.);
+        #include <colorspace_fragment>
+        gl_FragColor.rgb+=(hash(gl_FragCoord.xy+fract(time)*61.)-.5)*grain;
+      }`,
+    depthTest:false,depthWrite:false
+  });
+  const postQuad=new T.Mesh(quadGeo,finalPass);postQuad.frustumCulled=false;
+  const postScene=new T.Scene();postScene.add(postQuad);
+  room.userData.post={aoMaterial,finalPass,bloomPrefilter};
+  const runPass=(material,target)=>{postQuad.material=material;renderer.setRenderTarget(target);renderer.render(postScene,quadCam);};
+  function renderPost(cam,now) {
+    renderer.setRenderTarget(hdrTarget);renderer.clear();renderer.render(room,cam);
+    drawn.calls=renderer.info.render.calls;drawn.triangles=renderer.info.render.triangles;
+    if(aoOn) {
+      aoMaterial.uniforms.tDepth.value=hdrTarget.depthTexture;
+      aoMaterial.uniforms.proj.value.copy(cam.projectionMatrix);aoMaterial.uniforms.projInv.value.copy(cam.projectionMatrixInverse);
+      renderer.setRenderTarget(aoTarget);renderer.render(aoScene,quadCam);
+    }
+    // Bloom: llindar sobre la imatge HDR i cadena de mitges resolucions (1/2 … 1/32) que es tornen a sumar.
+    let src=hdrTarget.texture;
+    for(let i=0;i<bloomDown.length;i++) {
+      const material=i?bloomDownPass:bloomPrefilter, t=bloomDown[i];
+      material.uniforms.tSrc.value=src;material.uniforms.texel.value.set(1/(i?bloomDown[i-1].width:hdrTarget.width),1/(i?bloomDown[i-1].height:hdrTarget.height));
+      runPass(material,t);src=t.texture;
+    }
+    for(let i=bloomUp.length-1;i>=0;i--) {
+      const low=i===bloomUp.length-1?bloomDown[i+1]:bloomUp[i+1];
+      bloomUpPass.uniforms.tLow.value=low.texture;bloomUpPass.uniforms.tHigh.value=bloomDown[i].texture;
+      bloomUpPass.uniforms.texel.value.set(1/low.width,1/low.height);
+      runPass(bloomUpPass,bloomUp[i]);
+    }
+    const u=finalPass.uniforms;
+    u.useAO.value=aoOn?1:0;u.near.value=cam.near;u.far.value=cam.far;u.time.value=now*.001;
+    runPass(finalPass,null);
+    aoMaterial.uniforms.tDepth.value=depthTarget.depthTexture;
+  }
   let hidden=[],hiddenAt=-1e9,frameCount=0;
   const drawn={calls:0,triangles:0};
   // En primera persona, si no es mou res ni la càmera, es reaprofiten l'oclusió i les ombres del fotograma anterior.
@@ -437,6 +583,12 @@ window.createLaboratory = (canvas, options = {}) => {
     const buf=renderer.getDrawingBufferSize(new T.Vector2()),aw=Math.max(1,Math.round(buf.x/2)),ah=Math.max(1,Math.round(buf.y/2));
     depthTarget.setSize(aw,ah);aoTarget.setSize(aw,ah);
     aoMaterial.uniforms.texel.value.set(1/aw,1/ah);compose.uniforms.texel.value.set(1/aw,1/ah);
+    if(postOn) {
+      hdrTarget.setSize(buf.x,buf.y);
+      let bw=buf.x,bh=buf.y;
+      for(let i=0;i<bloomDown.length;i++) {bw=Math.max(1,Math.round(bw/2));bh=Math.max(1,Math.round(bh/2));bloomDown[i].setSize(bw,bh);if(i<bloomUp.length)bloomUp[i].setSize(bw,bh);}
+      finalPass.uniforms.texel.value.set(1/buf.x,1/buf.y);finalPass.uniforms.aoTexel.value.set(1/aw,1/ah);
+    } else if(hdrTarget.width>1) {hdrTarget.setSize(1,1);for(const t of [...bloomDown,...bloomUp])t.setSize(1,1);}
   }
   function renderFrame(cam,now=performance.now()) {
     let still=false, quiet=1;
@@ -447,6 +599,11 @@ window.createLaboratory = (canvas, options = {}) => {
       stillFrames=same&&!moving?stillFrames+1:0;
       quiet=moving?1:same?20:5;       // ombres: cada fotograma si hi ha acció, de tant en tant si només es camina o no es mou res
       lastView=view;
+    }
+    if(postOn) {
+      if(++frameCount%((cfg.shadowEvery||1)*(quiet||1))===0) renderer.shadowMap.needsUpdate=true;
+      renderPost(cam,now);
+      return;
     }
     if(aoOn&&!(still&&stillFrames%30)) {
       const list=transparentMeshes(now),was=list.map(o=>o.visible);
@@ -538,13 +695,14 @@ window.createLaboratory = (canvas, options = {}) => {
     Object.assign(cfg,next);
     if(levelChanged||next.auto===false) autoScale=1;
     if(levelChanged||'auto' in next) {stat.cpu=false;stat.check=0;}
-    aoOn=Boolean(cfg.ao);
+    aoOn=Boolean(cfg.ao);postOn=canPost&&Boolean(cfg.post);lightingFor(postOn);
+    roomReflections(postOn);
     sun.castShadow=cfg.shadow>0;
     if(cfg.shadow>0&&sun.shadow.mapSize.x!==cfg.shadow) {sun.shadow.mapSize.set(cfg.shadow,cfg.shadow);sun.shadow.map?.dispose();sun.shadow.map=null;}
     renderer.shadowMap.needsUpdate=true;
     free.camera.fov=cfg.fov;free.setSensitivity?.(cfg.sens);
     resize();
-    try{const {level,scale,auto,fov,sens,shadow,ao,fps}=cfg;localStorage.setItem('lab3d-ajustos',JSON.stringify({level,scale,auto,fov,sens,shadow,ao,fps}));}catch{}
+    try{const {level,scale,auto,fov,sens,shadow,ao,post,fps}=cfg;localStorage.setItem('lab3d-ajustos',JSON.stringify({level,scale,auto,fov,sens,shadow,ao,post,fps}));}catch{}
     return {...cfg};
   }
   function draw(now) {
@@ -581,6 +739,9 @@ window.createLaboratory = (canvas, options = {}) => {
     }
     stat.ms+=(performance.now()-workStart-stat.ms)*.1;
   }
+  lightingFor(postOn);
+  // La captura de la sala es fa quan ja hi ha tot el material carregat (una vegada).
+  setTimeout(()=>{if(postOn){renderer.shadowMap.needsUpdate=true;roomReflections(true);}},1200);
   draw(performance.now());
   return {
     focus,highlight,project,free,audio,room,

@@ -8,7 +8,7 @@ window.decorateLabRoom = ({T,room,m,grp,mesh,cyl,sign,material}) => {
   const panel = material(0xb9cbc8,{roughness:.56});
   const rubber = material(0x3a4b4d,{roughness:.84});
   const paleGlass = material(0xb8cfd0,{roughness:.33,metalness:.12});
-  const lamp = material(0xf5f8ee,{roughness:.24,emissive:0xd9e9e7,emissiveIntensity:1.55});
+  const lamp = material(0xf5f8ee,{roughness:.24,emissive:0xd9e9e7,emissiveIntensity:3.2});
   const boxes=[];
   const detail = (parent,x,y,z,w,h,d,surface)=>boxes.push({parent,x,y,z,w,h,d,surface});
   let seed=87327;

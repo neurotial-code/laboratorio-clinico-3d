@@ -8,7 +8,7 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
   root.innerHTML=`
     <div class="fl-bar">
       <span class="fl-brand"><i></i>Laboratori lliure</span>
-      <button type="button" data-do="store" title="Magatzem (Tab)">Magatzem</button>
+      <button type="button" data-do="store" title="Cerca material (B o Tab)">Material <kbd>B</kbd></button>
       <button type="button" data-do="tasks" title="Reptes">Reptes <b id="fl-task-count"></b></button>
       <button type="button" data-do="notebook">Quadern</button>
       <button type="button" data-do="settings" title="Ajustos (O)">Ajustos</button>
@@ -78,34 +78,95 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
     }
   }
 
-  // ——— Magatzem ———
+  // ——— Cercador de material (B o Tab): el que tries apareix a la mà; el que portaves torna al seu lloc ———
   const groups=[
-    ['Vidre',['beaker','cylinder','flask','erlenmeyer','funnel','stirrod']],
+    ['Vidre',['beaker','cylinder','flask','erlenmeyer','funnel','stirrod','owncuvette']],
     ['Tubs i gradetes',['testtube','bloodtube','falcon','eppendorf','rack']],
-    ['Pipetes',['pasteur','serological','pump']],
-    ['Reactius i aigua',['washbottle','dropper','solidjar','carboy','immersion-oil']],
+    ['Pipetes',['pipette','pasteur','serological','pump']],
+    ['Reactius i aigua',['washbottle','dropper','solidjar','carboy','immersion-oil','phstrips']],
     ['Pesada',['weighboat','spatula']],
-    ['Protecció i higiene',['coat','goggles','gloves','soap','paper']],
-    ['Residus',['bin-paper','bin-bio','bin-liquid','bin-sharps']],
-    ['Microscòpia i altres',['lenspaper','coverslips','marker','filterpack']]
+    ['Microscòpia',['scope-slide','ownslide','slides-new','onion','coverslips','lenspaper']],
+    ['Protecció i higiene',['coat','goggles','gloves','paper','soap']],
+    ['Residus i neteja',['bin-paper','bin-bio','bin-liquid','bin-sharps','dustpan']],
+    ['Altres',[]]
   ];
+  const groupOf=type=>groups.find(([,types])=>types.includes(type))?.[0]||'Altres';
   const stations=[['balance','Balança'],['microscope','Microscopi'],['centrifuge','Centrífuga'],['sink','Pica'],['ph','pH-metre'],['spec','Espectrofotòmetre'],['hood','Cabina'],['autoclave','Autoclau'],['gel','Electroforesi'],['fridge','Nevera']];
-  function renderStore() {
-    const items=api().list();
-    let html='<header><h2>Magatzem</h2><button type="button" data-close aria-label="Tanca">×</button></header><p class="fl-tip">Clica un material i t’hi portem. Tot és a les poiates, com en un laboratori real.</p>';
-    html+='<section><h3>Equips</h3><div class="fl-chips">'+stations.map(([id,name])=>'<button type="button" data-go="'+id+'">'+name+'</button>').join('')+'</div></section>';
-    for(const [title,types] of groups) {
-      const names=new Map();
-      for(const item of items) if(types.includes(item.type)) {
-        const entry=names.get(item.name)||{id:item.id,count:0};
-        entry.count++;names.set(item.name,entry);
-      }
-      if(!names.size) continue;
-      html+='<section><h3>'+title+'</h3><div class="fl-chips">'+[...names].map(([name,{id,count}])=>'<button type="button" data-go="'+esc(id)+'">'+esc(name)+(count>1?' <b>×'+count+'</b>':'')+'</button>').join('')+'</div></section>';
+  const tr=text=>window.labT?window.labT(text):text;
+  const plain=text=>String(text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[’'·]/g,' ');
+  let found=[], pick=0, wasLocked=false;
+  // Una entrada per nom (els exemplars iguals s'agrupen); cada entrada es busca pel nom en català i en castellà i per la seva família.
+  function entries() {
+    const byName=new Map();
+    for(const item of api().catalog()) {
+      const entry=byName.get(item.name)||{name:item.name,type:item.type,fixed:item.fixed,count:0,free:0,held:false};
+      entry.count++;if(!item.busy)entry.free++;if(item.held)entry.held=true;
+      byName.set(item.name,entry);
     }
-    html+='<footer><button type="button" data-reset>Reposa tot el material</button></footer>';
-    drawer.innerHTML=html;
+    const list=[...byName.values()].map(e=>({...e,kind:'item',group:groupOf(e.type)}));
+    for(const [id,name] of stations) list.push({kind:'station',id,name,group:'Equips'});
+    for(const e of list) e.hay=' '+plain(e.name+' '+tr(e.name)+' '+e.group+' '+tr(e.group))+' ';
+    return list;
   }
+  function search(query) {
+    const words=plain(query).split(/\s+/).filter(Boolean);
+    const all=entries();
+    if(!words.length) return all;
+    const score=e=>{let s=0;for(const w of words){const i=e.hay.indexOf(w);if(i<0)return -1;s+=e.hay[i-1]===' '?2:1;if(e.hay.slice(i,i+w.length+1)===w+' ')s+=2;}return s;};
+    return all.map(e=>[score(e),e]).filter(([s])=>s>=0).sort((x,y)=>y[0]-x[0]||(x[1].kind==='station')-(y[1].kind==='station')||x[1].name.length-y[1].name.length).map(([,e])=>e);
+  }
+  const row=(e,i)=>'<button type="button" class="fl-hit'+(i===pick?' on':'')+'" data-i="'+i+'">'+
+    '<span>'+esc(e.name)+(e.count>1?' <b>×'+e.count+'</b>':'')+'</span>'+
+    '<small>'+(e.kind==='station'?'Ves-hi':e.held?'Ja el portes':e.fixed&&!['gloves','coat','goggles','paper'].includes(e.type)?'Ves-hi':e.fixed?'Fes servir':e.free?'Agafa':'Dins d’un equip')+'</small></button>';
+  function renderResults() {
+    const box=drawer.querySelector('.fl-results');
+    if(!box) return;
+    const query=drawer.querySelector('.fl-search').value;
+    found=search(query);pick=Math.min(pick,Math.max(0,found.length-1));
+    if(!found.length) {box.innerHTML='<p class="fl-tip">No hi ha cap material amb aquest nom.</p>';return;}
+    if(query.trim()) {box.innerHTML='<div class="fl-hits">'+found.slice(0,40).map(row).join('')+'</div>';return;}
+    // Sense text, la llista surt agrupada: l'ordre de «found» ha de ser el mateix que es veu (Retorn agafa el ressaltat).
+    const order=['Equips',...groups.map(([title])=>title)];
+    found=order.flatMap(title=>found.filter(e=>e.group===title));
+    let html='',i=0;
+    for(const title of order) {
+      const part=found.map((e,n)=>[e,n]).filter(([e])=>e.group===title);
+      if(!part.length) continue;
+      html+='<section><h3>'+title+'</h3><div class="fl-chips">'+part.map(([e,n])=>'<button type="button" data-i="'+n+'"'+(n===pick?' class="on"':'')+'>'+esc(e.name)+(e.count>1?' <b>×'+e.count+'</b>':'')+'</button>').join('')+'</div></section>';
+      i+=part.length;
+    }
+    box.innerHTML=html;
+  }
+  function renderStore() {
+    drawer.innerHTML='<header><h2>Material</h2><button type="button" data-close aria-label="Tanca">×</button></header>'+
+      '<input class="fl-search" type="search" placeholder="Cerca: vas 250, P1000, guants, sang…" autocomplete="off" spellcheck="false" aria-label="Cerca material">'+
+      '<p class="fl-tip">Escriu i prem Retorn (o clica): el tindràs a la mà. El que portaves torna al seu lloc. Els equips et porten davant seu.</p>'+
+      '<div class="fl-results"></div><footer><button type="button" data-reset>Reposa tot el material</button></footer>';
+    pick=0;renderResults();
+    drawer.querySelector('.fl-search').focus({preventScroll:true});
+    setTimeout(()=>{const input=drawer.querySelector('.fl-search');if(input&&document.activeElement!==input&&view==='store')input.focus({preventScroll:true});},20);
+  }
+  function choose(i) {
+    const e=found[i];
+    if(!e) return;
+    const canvas=viewport.querySelector('canvas'), relock=wasLocked;
+    if(e.kind==='station') scene.free.goTo(e.id);
+    else {
+      const result=api().take(e.name);
+      if(result.go) {scene.free.goTo(result.go);notice(e.name+' · t’hi portem.');}
+    }
+    open(view);
+    canvas.focus({preventScroll:true});
+    if(relock) try{scene.free.lock();}catch{}
+  }
+  drawer.addEventListener('input',event=>{if(event.target.classList.contains('fl-search')){pick=0;renderResults();}});
+  drawer.addEventListener('keydown',event=>{
+    if(!event.target.classList.contains('fl-search')) return;
+    const step=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0;
+    if(step) {event.preventDefault();pick=(pick+step+found.length)%Math.max(1,found.length);renderResults();drawer.querySelector('.fl-hit.on,.fl-chips .on')?.scrollIntoView({block:'nearest'});}
+    else if(event.key==='Enter') {event.preventDefault();choose(pick);}
+    else if(event.key==='Escape') {event.preventDefault();open(view);viewport.querySelector('canvas').focus({preventScroll:true});}
+  });
 
   // ——— Reptes ———
   const parts=layers=>{const all={};let volume=0;for(const layer of layers){if(layer.solid)return null;for(const [k,v] of Object.entries(layer.parts)){all[k]=(all[k]||0)+v;volume+=v;}}return {all,volume};};
@@ -187,7 +248,7 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
   function renderHelp() {
     const rows=[['W A S D','caminar (Maj: més de pressa)'],['Ratolí','mirar · «Captura el ratolí» per moure’s com en un joc'],['Clic o E','agafar, deixar o fer servir allò que mires'],
       ['Q','tornar al seu lloc el que tens a la mà'],['G','deixar anar el que tens a la mà (cau)'],['V','llançar-ho (mantén per fer més força) · amb la mà buida, empènyer'],['Z','abocar sobre la superfície que mires'],['X','ajupir-se o aixecar-se'],['Roda','canviar la dosi o el volum'],['C','tapar o destapar'],['R','agitar el recipient · fregar les mans'],
-      ['F','expulsar la punta · treure la pera'],['Maj + clic','amb l’espàtula, deixar caure només una mica'],['Tab','magatzem'],['O','ajustos'],['H','aquesta ajuda']];
+      ['F','expulsar la punta · treure la pera'],['Maj + clic','amb l’espàtula, deixar caure només una mica'],['B o Tab','cerca material i agafa’l directament'],['O','ajustos'],['H','aquesta ajuda']];
     drawer.innerHTML='<header><h2>Controls</h2><button type="button" data-close aria-label="Tanca">×</button></header>'+
       '<dl class="fl-help">'+rows.map(([k,text])=>'<dt><kbd>'+k+'</kbd></dt><dd>'+text+'</dd>').join('')+'</dl>'+
       '<p class="fl-tip">Per abocar, agafa un recipient i clica’n un altre. Per pesar, deixa una navecilla al plat de la balança, prem TARA i afegeix-hi el sòlid amb l’espàtula.</p>'+
@@ -201,6 +262,7 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
     if(view==='tasks') renderTasks();
     if(view==='settings') renderSettings();
     if(view==='help') renderHelp();
+    if(view==='store') wasLocked=Boolean(document.pointerLockElement);
     if(view&&document.pointerLockElement) document.exitPointerLock();
     for(const button of root.querySelectorAll('.fl-bar [data-do]')) button.classList.toggle('on',button.dataset.do===view);
   }
@@ -213,6 +275,7 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
     if(what==='notebook') return notebook();
     if(what) return open(what);
     if(button.dataset.close!=null) return open(view);
+    if(button.dataset.i!=null) {choose(Number(button.dataset.i));return;}
     if(button.dataset.go) {scene.free.goTo(button.dataset.go);open(view);viewport.querySelector('canvas').focus({preventScroll:true});return;}
     if(button.dataset.reset!=null) {api().reset();return;}
     if(button.dataset.clear!=null) {done=new Set();try{localStorage.removeItem('lab3d-reptes');}catch{}api().events.length=0;renderTasks();return;}
@@ -229,7 +292,9 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
   });
   window.addEventListener('keydown',event=>{
     if(!active||event.ctrlKey||event.metaKey||event.altKey||event.target.closest?.('input,textarea,select')||document.querySelector('dialog[open]')) return;
-    if(event.code==='Tab') {event.preventDefault();open('store');}
+    // Amb el cercador obert, el que s'escriu fora del camp hi va a parar (no es perd ni mou la càmera).
+    if(view==='store'&&event.key.length===1) {drawer.querySelector('.fl-search')?.focus({preventScroll:true});return;}
+    if(event.code==='Tab'||event.code==='KeyB') {event.preventDefault();if(view!=='store')open('store');else open(view);}
     else if(event.code==='KeyO') open('settings');
     else if(event.code==='KeyH') open('help');
     else if(event.code==='Escape'&&view) open(view);
