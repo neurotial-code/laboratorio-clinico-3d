@@ -34,18 +34,34 @@ window.labHands = ({T,parent,camera,mats}) => {
       g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+Math.cos(a)*l*.5,y+Math.sin(a)*l*.5+(rnd()-.5)*14,x+Math.cos(a)*l,y+Math.sin(a)*l);g.stroke();
     }
   });
-  const skin=new T.MeshPhysicalMaterial({color:0xd9a184,map:skinMap,bumpMap:skinBump,bumpScale:.55,vertexColors:true,roughness:.52,sheen:.5,sheenColor:new T.Color(0xffd0bd),sheenRoughness:.55,
-    clearcoat:.1,clearcoatRoughness:.45,emissive:0x4a1810,emissiveIntensity:.4});
+  const skin=new T.MeshPhysicalMaterial({color:0xd09479,map:skinMap,bumpMap:skinBump,bumpScale:.55,vertexColors:true,roughness:.5,sheen:.45,sheenColor:new T.Color(0xffc4ad),sheenRoughness:.5,
+    clearcoat:.12,clearcoatRoughness:.42,emissive:0x4a1810,emissiveIntensity:.16});
+  // Dispersió subsuperficial aproximada: la llum que travessa la pell torna rogenca a les vores (dits a contrallum) i a les zones en ombra.
+  const scatter=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+      {
+        float ndv=saturate(dot(geometryNormal,geometryViewDir));
+        float rim=pow(1.0-ndv,2.2);
+        vec3 lit=reflectedLight.directDiffuse+reflectedLight.indirectDiffuse;
+        float amount=dot(lit,vec3(.3333));
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.95,.3,.2)*(.07+.42*rim)*min(1.2,amount*1.6+.05);
+        reflectedLight.directDiffuse*=mix(vec3(1.0),vec3(1.05,.95,.92),smoothstep(.0,.25,1.0-ndv));
+      }`);
+  };
+  skin.onBeforeCompile=scatter;skin.customProgramCacheKey=()=>'pell-dispersio';
   const nail=new T.MeshPhysicalMaterial({color:0xe9bdae,roughness:.28,clearcoat:1,clearcoatRoughness:.12});
   const nitrile=mats.nitrile, fabric=mats.fabric;
-  const sleeveBare=skin.clone();sleeveBare.vertexColors=false;sleeveBare.map=null;   // braç: sense colors per vèrtex ni taques estirades
+  const sleeveBare=skin.clone();sleeveBare.vertexColors=false;   // braç: sense colors per vèrtex; mateixa textura de pell que la mà perquè el canell no faci costura
+  sleeveBare.onBeforeCompile=scatter;sleeveBare.customProgramCacheKey=()=>'pell-dispersio-bra';
+  // Màniga de la bata: teixit de dues cares (es veu l'interior per l'obertura) amb trama fina.
+  const coatSleeve=mats.fabric.clone();coatSleeve.side=T.DoubleSide;coatSleeve.bumpMap=gloveBump;coatSleeve.bumpScale=.35;
   const scrub=mats.fabric.clone();scrub.color.set(0x2c6f8c);   // màniga curta del pijama sanitari
   const L1=.5, L2=.46;                             // braç i avantbraç (escala de l'escena)
   const surface=skin.clone();                     // material compartit de la mà: canvia entre pell i nitril
   const foam=new T.MeshPhysicalMaterial({color:0xffffff,roughness:.6,transparent:true,opacity:.85});
   const capsule=(r,l)=>new T.CapsuleGeometry(r,l,5,12);
   const state={gloves:false,coat:false,wet:false,soap:false};
-  const v=new T.Vector3(),elbow=new T.Vector3(),span=new T.Vector3(),shoulder=new T.Vector3(),dir=new T.Vector3(),pole=new T.Vector3(),wristPoint=new T.Vector3(),q=new T.Quaternion(),e=new T.Euler(),yawQ=new T.Quaternion(),up=new T.Vector3(0,1,0);
+  const v=new T.Vector3(),elbow=new T.Vector3(),span=new T.Vector3(),shoulder=new T.Vector3(),dir=new T.Vector3(),pole=new T.Vector3(),wristPoint=new T.Vector3(),q=new T.Quaternion(),e=new T.Euler(),yawQ=new T.Quaternion(),up=new T.Vector3(0,1,0),axis=new T.Vector3(),handX=new T.Vector3(),ownX=new T.Vector3(),cross=new T.Vector3();
 
   // ——— Geometria: falanges amb artells i tou del dit, palmell modelat i peces foses per estalviar crides de dibuix ———
   const cache=new Map();
@@ -110,7 +126,7 @@ window.labHands = ({T,parent,camera,mats}) => {
       tint[i*3]=1+.02*red;tint[i*3+1]=1-.075*red;tint[i*3+2]=1-.065*red;
     }
     g.setAttribute('color',new T.BufferAttribute(tint,3));g.computeVertexNormals();
-    const parts=[[g,null],[new T.CapsuleGeometry(.024,.03,5,14),M(0,0,.03,1.12,1,.72,Math.PI/2)]];
+    const parts=[[g,null],[new T.CapsuleGeometry(.022,.045,6,16),M(0,-.0015,.04,1.2,1,.66,Math.PI/2)]];   // canell: llarg i pla, sense bony vist de cantell
     const ball=colour(new T.SphereGeometry(1,12,10),()=>[1.01,.94,.95]);
     for(let i=0;i<4;i++) {const x=-.0295+i*.0192, R=[.0080,.0083,.0078,.0069][i]*1.22;parts.push([ball,M(x,.0035,-.088+Math.abs(i-1.3)*.007,R,R*.8,R)]);}
     parts.push([new T.SphereGeometry(1,12,10),M(-.031,-.004,-.058,.012,.0085,.02,0,.35)]);          // membrana entre el polze i l'índex
@@ -122,6 +138,48 @@ window.labHands = ({T,parent,camera,mats}) => {
     cache.set('cuff',out);return out;
   }
   const nailGeometry=new T.SphereGeometry(1,10,8);
+  // Avantbraç de longitud unitària (y −0,5 colze → +0,5 canell): secció ovalada, ventre muscular a prop del colze i canell pla.
+  const forearmShape=t=>{
+    const belly=Math.exp(-(((t-.22)/.5)**2));      // més gruixut a un quart del colze; al colze enllaça amb el braç
+    return [(.0238+.02*belly)*K,(.015+.021*belly)*K];   // al canell queda just dins del palmell: sense bony
+  };
+  function tube(rows,segments,shape,from,to) {
+    const P=[],U=[],I=[];
+    for(let r=0;r<=rows;r++) {
+      const t=from+(to-from)*r/rows;
+      for(let j=0;j<segments;j++) {
+        const a=j/segments*Math.PI*2, [x,z]=shape(t,a);
+        P.push(x*Math.cos(a),t-.5,z*Math.sin(a));U.push(j/segments*3,t*4);
+      }
+    }
+    for(let r=0;r<rows;r++) for(let j=0;j<segments;j++) {
+      const a=r*segments+j, b=r*segments+(j+1)%segments, c=a+segments, d=b+segments;
+      I.push(a,c,b,b,c,d);
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(U,2));
+    g.setIndex(I);g.computeVertexNormals();return g;
+  }
+  function forearmGeometry() {
+    if(cache.has('forearm')) return cache.get('forearm');
+    // Una mica més llarg pels dos extrems: el canell queda dins del palmell i el colze dins de l'articulació.
+    const out=tube(24,28,t=>{const [a,b]=forearmShape(Math.min(1,Math.max(0,t))), tip=1-Math.max(0,t-.97)*7;return [a*tip,b*tip];},-.02,1.07);
+    cache.set('forearm',out);return out;
+  }
+  function sleeveGeometry() {
+    if(cache.has('sleeve')) return cache.get('sleeve');
+    const end=.95;
+    // Teixit folgat al voltant de l'avantbraç, amb plecs que s'acumulen cap al puny i un doblec gruixut a la vora.
+    const out=tube(40,36,(t,a)=>{
+      const [fa,fb]=forearmShape(Math.min(1,Math.max(0,t)));
+      const loose=(.0105+.006*Math.max(0,t-.45))*K;
+      const fold=(.0026*Math.sin(t*44+Math.sin(a*2+t*6)*1.7)+.0014*Math.sin(a*5+t*19))*K*(.4+.6*t);
+      const sag=.0045*K*Math.max(0,-Math.sin(a))*t;            // el pes de la tela cau cap a la part de sota
+      const hem=.0032*K*Math.exp(-(((t-end+.012)/.014)**2));    // doblec del puny
+      return [fa+loose+fold+hem+sag*.4,fb+loose+fold+hem+sag];
+    },-.02,end);
+    cache.set('sleeve',out);return out;
+  }
 
   function build(side) {
     const root=new T.Group();                     // posició i orientació de la mà al món
@@ -155,12 +213,12 @@ window.labHands = ({T,parent,camera,mats}) => {
     for(let i=0;i<9;i++) {const b=add(bubbles,new T.SphereGeometry(.008+(i%3)*.004,8,6),foam,Math.sin(i*2.4)*.03,.014+(i%2)*.006,-.05+Math.cos(i*1.7)*.045);b.castShadow=false;}
     bubbles.visible=false;
     // Avantbraç: peça independent que va del canell al colze (fora de la vista).
-    const forearm=new T.Mesh(new T.CylinderGeometry(.03*K,.043*K,1,18),sleeveBare);
+    const forearm=new T.Mesh(forearmGeometry(),sleeveBare);
     forearm.castShadow=true;forearm.receiveShadow=true;
-    const upper=new T.Mesh(new T.CylinderGeometry(.051*K,.058*K,1,16),scrub);
-    const joint=new T.Mesh(new T.SphereGeometry(.045*K,14,10),sleeveBare);
-    const sleeveCuff=new T.Mesh(new T.CylinderGeometry(.044*K,.046*K,.03,18),fabric);
-    forearm.add(sleeveCuff);sleeveCuff.position.y=.47;sleeveCuff.scale.y=1/1;
+    const upper=new T.Mesh(new T.CylinderGeometry(.046*K,.056*K,1,16),scrub);
+    const joint=new T.Mesh(new T.SphereGeometry(.041*K,16,12),sleeveBare);
+    const sleeveCuff=new T.Mesh(sleeveGeometry(),coatSleeve);
+    sleeveCuff.castShadow=true;sleeveCuff.receiveShadow=true;forearm.add(sleeveCuff);
     parent.add(root,forearm,upper,joint);
     return {side,root,flip,fingers,thumbBase,thumbTip,forearm,upper,joint,sleeveCuff,cuff,bubbles,
       tip:-lengths[0][2]-.007,pinch:new T.Vector3(),
@@ -170,7 +228,7 @@ window.labHands = ({T,parent,camera,mats}) => {
   const all=[right,left];
 
   const poses={
-    idle:{curl:[.28,.34,.4,.46],thumb:[.25,.2]},
+    idle:{curl:[.4,.47,.54,.62],thumb:[.32,.26]},
     open:{curl:[.06,.08,.1,.14],thumb:[.05,.05]},
     grip:{curl:[.62,.66,.7,.76],thumb:[.75,.35]},
     wide:{curl:[.36,.4,.44,.5],thumb:[.5,.2]},
@@ -204,13 +262,14 @@ window.labHands = ({T,parent,camera,mats}) => {
 
   function refreshMaterials() {
     surface.copy(state.gloves?nitrile:skin);
+    surface.onBeforeCompile=state.gloves?()=>{}:scatter;
+    surface.customProgramCacheKey=()=>state.gloves?'nitril':'pell-dispersio';
     if(state.gloves) {surface.bumpMap=gloveBump;surface.bumpScale=.9;}
     for(const hand of all) {
       hand.cuff.visible=state.gloves;
       hand.flip.traverse(o=>{if(o.userData.nail)o.visible=!state.gloves;});
-      hand.forearm.material=hand.joint.material=state.coat?fabric:sleeveBare;
+      hand.joint.material=state.coat?fabric:sleeveBare;
       hand.upper.material=state.coat?fabric:scrub;
-      hand.forearm.scale.x=hand.forearm.scale.z=state.coat?1.22:1;
       hand.sleeveCuff.visible=state.coat;
       hand.bubbles.visible=state.soap;
     }
@@ -282,10 +341,13 @@ window.labHands = ({T,parent,camera,mats}) => {
       const along=(l1*l1-l2*l2+d*d)/(2*d), out=Math.sqrt(Math.max(0,l1*l1-along*along));
       pole.set(side*.75,-1,.35).applyQuaternion(yawQ);pole.addScaledVector(dir,-pole.dot(dir)).normalize();
       elbow.copy(shoulder).addScaledVector(dir,along).addScaledVector(pole,out);
-      const length=limb(hand.forearm,elbow,wristPoint);
+      limb(hand.forearm,elbow,wristPoint);
+      axis.set(0,1,0).applyQuaternion(hand.forearm.quaternion);
+      handX.set(1,0,0).applyQuaternion(hand.root.quaternion);handX.addScaledVector(axis,-handX.dot(axis));
+      ownX.set(1,0,0).applyQuaternion(hand.forearm.quaternion);
+      if(handX.lengthSq()>1e-6) hand.forearm.quaternion.multiply(q.setFromAxisAngle(up,Math.atan2(cross.crossVectors(ownX,handX).dot(axis),ownX.dot(handX))));
       limb(hand.upper,shoulder,elbow);
       hand.joint.position.copy(elbow);
-      hand.sleeveCuff.scale.y=1/Math.max(.05,length);
     }
   }
 
