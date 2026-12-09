@@ -246,14 +246,34 @@ window.extendFreeLab = fx => {
     }
     return made;
   }
-  // Poiata de preparació (on hi havia el braç): vidre, tubs i reactius.
-  row(-5.5,3.05,[500,250,100,50,25,10].map(G.cylinder),.03);
-  row(-5.5,2.72,[1000,500,250,100,50,25].map(G.flask),.028,{open:false});
-  row(-5.5,2.36,[1000,600,250,100,50].map(G.beaker),.024);
-  row(-4.42,2.36,[250,100].map(G.erlenmeyer),.03);
+  // Prestatgeria de material (paret esquerra, entre l'armari i la poiata de preparació): el material de reserva endreçat
+  // per famílies. Les poiates queden lliures per treballar; el cercador (B) porta qualsevol peça directament a la mà.
+  const STORE={x:-6.47,z:1.06,width:1.96,depth:.42}, LEVELS=[.40,1.02,1.52];
+  const store=new T.Group();store.position.set(STORE.x,0,STORE.z);store.rotation.y=Math.PI/2;store.userData.collide=true;world.add(store);
+  for(const x of [-STORE.width/2,STORE.width/2]) for(const z of [-STORE.depth/2+.015,STORE.depth/2-.015]) G.box(store,x,.95,z,.03,1.9,.03,G.mats.steel);
+  for(const y of [.08,...LEVELS,1.9]) G.box(store,0,y-.011,0,STORE.width+.03,.022,STORE.depth,G.mats.white);
+  [['PROVETES · MATRASSOS','vidre aforat i graduat'],['VASOS · PIPETES','vasos, erlenmeyer i pipetes graduades'],['TUBS · CUBETES','gradetes, pasteur i cubetes']].forEach(([text,sub],i)=>{
+    const sign=G.label(store,{text,sub,stripe:'#1f6f78',radius:STORE.depth/2+.004,y:LEVELS[i]-.072,height:.1,flat:.2});
+    sign.position.x=STORE.width/2-.13;
+  });
+  // Col·loca peces en fila al llarg d'una lleixa (u: distància des de l'extrem del costat de la poiata de preparació).
+  const shelfSpot=(level,u,across=0)=>[STORE.x+across,LEVELS[level],STORE.z+STORE.width/2-u];
+  function shelve(level,list,gap=.025,start=.05) {
+    let u=start;
+    for(const [r,make] of list) {u+=r;make(shelfSpot(level,u));u+=r+gap;}
+  }
+  const facing={turn:Math.PI/2};
+  shelve(0,[
+    ...[500,250,100,50,10].map(ml=>{const spec=G.cylinder(ml);return [spec.r,at=>makeVessel(spec,at,{id:'cylinder-'+ml,...facing})];}),
+    ...[1000,500,250,100,25].map(ml=>{const spec=G.flask(ml);return [spec.r,at=>makeVessel(spec,at,{id:'flask-'+ml,open:false,...facing})];})
+  ]);
+  shelve(1,[
+    ...[1000,600,250,100].map(ml=>{const spec=G.beaker(ml);return [spec.r,at=>makeVessel(spec,at,{id:'beaker-'+ml,...facing})];}),
+    [G.erlenmeyer(250).r,at=>makeVessel(G.erlenmeyer(250),at,{id:'erlenmeyer-250',...facing})]
+  ],.03);
   function makeRack(kind,at,fill) {
     const spec=G.rack(kind);
-    const rack=makeTool(spec,at,{tare:kind==='micro'?45:120});
+    const rack=makeTool(spec,at,{tare:kind==='micro'?45:120,turn:Math.PI/2});   // de cara a qui mira la prestatgeria
     rack.slotItems=spec.slots.map(()=>null);
     fill.forEach((make,index)=>{
       if(!make) return;
@@ -281,17 +301,24 @@ window.extendFreeLab = fx => {
   const off=[0,-5,0];
   const blood=()=>makeVessel(G.bloodTube(),off,{fill:pure('blood',4000)});
   const empty=make=>()=>makeVessel(make(),off,{open:false});
-  makeRack('tube',[-3.92,Y,2.36],[blood,blood,blood,blood,blood,blood,empty(G.testTube),empty(G.testTube),empty(G.testTube),empty(G.testTube),null,null]);
-  makeRack('tube',[-3.50,Y,2.36],[...Array(6).fill(empty(()=>G.falcon(15))),null,null,null,null,null,null]);
-  makeRack('tube50',[-3.10,Y,2.36],Array(3).fill(empty(()=>G.falcon(50))));
-  makeRack('micro',[-3.93,Y,2.68],[...Array(8).fill(empty(()=>G.eppendorf(1.5))),...Array(4).fill(empty(()=>G.eppendorf(2))),...Array(6).fill(null)]);
-  makeRack('micro',[-3.60,Y,2.68],[...Array(10).fill(empty(()=>G.eppendorf(.5))),...Array(8).fill(null)]);
-  for(let i=0;i<4;i++) makeTool(G.pasteur(),[-3.24,Y,2.62+i*.045],{turn:0});
-  [5,10,25].forEach((ml,i)=>makeTool(G.serological(ml),[-3.78,Y,2.98+i*.06]));
-  [2,10,25].forEach((ml,i)=>makeTool(G.pump(ml),[-3.22,Y,2.98+i*.075]));
+  // Lleixa de dalt: una gradeta per tipus de tub, amb els exemplars justos.
+
+  const racks=[];
+  shelve(2,[['tube',G.rack('tube').r],['tube',G.rack('tube').r],['tube50',G.rack('tube50').r],['micro',G.rack('micro').r]].map(([kind,r])=>[r,at=>racks.push({kind,at})]),.03);
+  makeRack('tube',racks[0].at,[blood,blood,blood,blood,empty(G.testTube),empty(G.testTube),empty(G.testTube),null,null,null,null,null]);
+  makeRack('tube',racks[1].at,[...Array(3).fill(empty(()=>G.falcon(15))),null,null,null,null,null,null,null,null,null]);
+  makeRack('tube50',racks[2].at,[empty(()=>G.falcon(50)),empty(()=>G.falcon(50)),null]);
+  makeRack('micro',racks[3].at,[...Array(2).fill(empty(()=>G.eppendorf(.5))),...Array(3).fill(empty(()=>G.eppendorf(1.5))),...Array(2).fill(empty(()=>G.eppendorf(2))),...Array(11).fill(null)]);
+  // Pipetes Pasteur i cubetes al final de la lleixa de dalt; pipetes graduades (estirades) i peres a la del mig.
+  const topEnd=.05+[G.rack('tube'),G.rack('tube'),G.rack('tube50'),G.rack('micro')].reduce((n,spec)=>n+2*spec.r+.03,0);
+  for(let i=0;i<2;i++) makeTool(G.pasteur(),shelfSpot(2,topEnd+.11,-.05+i*.06),facing);
+  for(let i=0;i<3;i++) makeVessel(G.cuvette(),shelfSpot(2,topEnd+.27+i*.07),{id:'cuvette-'+(i+1),name:'Cubeta '+(i+1),...facing});
+  const midEnd=.05+[1000,600,250,100].reduce((n,ml)=>n+2*G.beaker(ml).r+.03,0)+2*G.erlenmeyer(250).r+.03;
+  [5,10,25].forEach((ml,i)=>makeTool(G.serological(ml),shelfSpot(1,midEnd+.3,-.09+i*.07),facing));
+  [2,10,25].forEach((ml,i)=>makeTool(G.pump(ml),shelfSpot(1,midEnd+.66+i*.08),facing));
   // Prestatge de reactius (dos nivells) al fons de la poiata de preparació.
   const shelf=new T.Group();shelf.position.set(-2.52,Y,3.2);shelf.userData.collide=true;world.add(shelf);
-  const shelfParts=[shelf];
+  const shelfParts=[shelf,store];
   for(const y of [.36,.72]) G.box(shelf,0,y,0,1.12,.022,.2,G.mats.white);
   for(const x of [-.55,.55]) G.box(shelf,x,.37,0,.022,.74,.2,G.mats.white);
   G.box(shelf,0,.37,.095,1.12,.74,.008,G.mats.white).position.z=.096;
@@ -302,7 +329,7 @@ window.extendFreeLab = fx => {
   bottle('wash-water-1','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-2.95,Y,3.14]);
   bottle('wash-ethanol-96','ethanol','Etanol 96 %','#c8283a','inflamable',{ethanol:.96,distilled:.04},[-2.74,Y,3.14]);
   bottle('wash-saline','distilled','Sèrum fisiològic','#2f9a63','NaCl 0,9 %',{distilled:.99583,nacl:.00417},[-2.53,Y,3.14]);
-  bottle('wash-water-2','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-.95,Y,.95]);
+  bottle('wash-water-2','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-.82,Y,.95]);
   // Garrafa d'aigua destil·lada amb aixeta (inesgotable).
   makeFixture('carboy','Garrafa d’aigua destil·lada · 10 L','carboy',[-2.2,Y,2.62],.17,.42,body=>{
     G.box(body,0,.03,0,.3,.06,.3,G.mats.grey);
@@ -317,16 +344,14 @@ window.extendFreeLab = fx => {
   },{source:{distilled:1},spout:new T.Vector3(0,.085,-.19)});
   // Zona de pesada (poiata central, al costat de la balança).
   const saltJar=makeVessel(G.jar('nacl','Clorur de sodi','NaCl · 500 g'),[-3.56,Y,.93],{id:'salt',fill:{volume:231000,parts:{nacl:231000},solid:true},infinite:true});
-  for(let i=0;i<3;i++) makeVessel(G.weighBoat(),[-3.32+i*.17,Y,.95],{id:'boat-'+(i+1),open:true});
-  makeTool(G.spatula(),[-2.78,Y,.97],{id:'spatula',tare:28});
-  // Material de treball a la poiata central.
-  makeVessel(G.beaker(250),[-1.42,Y,.93],{id:'work-beaker'});
-  makeVessel(G.beaker(100),[-1.2,Y,.95],{id:'work-beaker-small'});
-  makeVessel(G.cylinder(100),[-.72,Y,.93],{id:'work-cylinder'});
-  makeTool(G.rod(),[-.5,Y,.98],{id:'glass-rod'});
-  makeTool(G.funnel(),[-.28,Y,.95],{id:'funnel',stand:true,tare:40});
-  makeTool(G.filterPack(),[-.05,Y,.98],{id:'filters'});
-  makeTool(G.marker(),[.2,Y,1.0],{id:'marker'});
+  for(let i=0;i<2;i++) makeVessel(G.weighBoat(),[-3.32+i*.17,Y,.95],{id:'boat-'+(i+1),open:true});
+  makeTool(G.spatula(),[-2.96,Y,.97],{id:'spatula',tare:28});
+  // Material de treball a la poiata central: un sol joc, agrupat (la resta és a la prestatgeria).
+  makeVessel(G.beaker(250),[-1.2,Y,.93],{id:'work-beaker'});
+  makeTool(G.rod(),[-1.02,Y,.98],{id:'glass-rod'});
+  makeTool(G.funnel(),[-.6,Y,.95],{id:'funnel',stand:true,tare:40});
+  makeTool(G.filterPack(),[-.42,Y,.98],{id:'filters'});
+  makeTool(G.marker(),[-.28,Y,1.0],{id:'marker'});
   // Pica: flascons, sabó i paper.
   bottle('wash-water-sink','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-4.24,Y,-3.42]);
   bottle('wash-ethanol-70','ethanol','Etanol 70 %','#e8742a','desinfectant · inflamable',{ethanol:.7,distilled:.3},[-4.07,Y,-3.42]);
@@ -430,7 +455,7 @@ window.extendFreeLab = fx => {
     const strip=G.box(body,0,.135,0,.012,.08,.002,new T.MeshStandardMaterial({color:0xf2ead0,roughness:.85}));strip.visible=false;
     const pad=G.box(body,0,.105,.0004,.012,.022,.0026,new T.MeshStandardMaterial({color:0xf2ead0,roughness:.85}));pad.visible=false;
     return {strip,pad};
-  }},[.44,Y,.99],{id:'ph-strips',tare:25});
+  }},[-.14,Y,.99],{id:'ph-strips',tare:25});
   const PLATE_Y=Y+.081, PLATE=[0,40,60,80,100,150];
   const plate=makeFixture('hotplate','Placa calefactora','hotplate',[-2.74,Y,2.66],.14,.09,body=>{
     G.box(body,0,.034,0,.25,.068,.27,G.mats.white);
@@ -465,13 +490,12 @@ window.extendFreeLab = fx => {
     ownSlides.push(slide);
   }
   // Cubetes d'espectrofotòmetre per a mostres pròpies.
-  for(let i=0;i<4;i++) makeVessel(G.cuvette(),[.56+i*.085,Y,1.0],{id:'cuvette-'+(i+1),name:'Cubeta '+(i+1)});
   // Tubs de sang refrigerats.
   for(let i=0;i<2;i++) {const tube=makeVessel(G.bloodTube(),[5.62+i*.07,1.28,-2.6],{id:'cold-blood-'+(i+1),fill:pure('blood',4000)});tube.source='fridge';}
 
   const legacy=new Set(['water','blue','red','mix','tube','beaker','weigh-dish','weigh-beaker','weigh-sample','sink-glass','rod','bench-measuring-flask']);
   const isLegacy=object=>legacy.has(object.id)||object.id.startsWith('mannequin')||object.type==='bench-vessel';
-  const freeObstacles=[{x:-6.36,z:-2.3,halfX:.17,halfZ:.17,free:true},{x:-6.36,z:-1.72,halfX:.17,halfZ:.17,free:true}];
+  const freeObstacles=[{x:-6.36,z:-2.3,halfX:.17,halfZ:.17,free:true},{x:-6.36,z:-1.72,halfX:.17,halfZ:.17,free:true},{x:STORE.x,z:STORE.z,halfX:STORE.depth/2+.04,halfZ:STORE.width/2+.04,free:true}];
   fx.obstacles.push(...freeObstacles);
 
   // ——— Classes d'objecte ———
