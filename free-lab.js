@@ -302,8 +302,15 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
   }
   const down = (...ids) => ids.some(id=>keys.has(id)||touchKeys.has(id));
   function stepWalk(dt) {
-    const forward=Number(down('KeyW','ArrowUp'))-Number(down('KeyS','ArrowDown'));
-    const strafe=Number(down('KeyD','ArrowRight'))-Number(down('KeyA','ArrowLeft'));
+    // Modo libre: las flechas giran la vista (←→ girar, ↑↓ mirar arriba/abajo); WASD camina.
+    const arrowsTurn=freePractice;
+    if(arrowsTurn) {
+      const spinX=Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft'));
+      const spinY=Number(keys.has('ArrowDown'))-Number(keys.has('ArrowUp'));
+      if(spinX||spinY) turn(spinX*dt*450,spinY*dt*340);
+    }
+    const forward=Number(down('KeyW',...(arrowsTurn?[]:['ArrowUp'])))-Number(down('KeyS',...(arrowsTurn?[]:['ArrowDown'])));
+    const strafe=Number(down('KeyD',...(arrowsTurn?[]:['ArrowRight'])))-Number(down('KeyA',...(arrowsTurn?[]:['ArrowLeft'])));
     if(!forward&&!strafe) return;
     const speed=(crouched?.9:down('ShiftLeft','ShiftRight')?3.2:1.75)*dt/Math.hypot(forward,strafe);
     const dx=(-Math.sin(yaw)*forward+Math.cos(yaw)*strafe)*speed;
