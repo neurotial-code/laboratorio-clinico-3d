@@ -131,7 +131,22 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     putLabel(tube,['A','B','C'][i]);
   });
 
-  const {rack,waste:tipWaste}=window.buildPipetteKit({T,item,mesh,box,cylinder,opaque,sign:stationContext.sign,world});
+  const pipetteKit=window.buildPipetteKit({T,item,mesh,box,cylinder,opaque,sign:stationContext.sign,world});
+  const {rack,waste:tipWaste}=pipetteKit;
+  // Mode lliure: el suport de micropipetes tapava els botons de l'espectrofotòmetre. Va a l'esquerra de la poiata central,
+  // davant del lloc de pipeteig (entre la balança i el pH-metre), amb les puntes i el contenidor de puntes usades al costat.
+  // Les pràctiques guiades conserven la disposició original.
+  const FREE_STAND_X=-1.81, guideStandX=pipetteKit.stand.position.x;
+  const kitPlaces=[...samples.filter(o=>o.kind==='pipette').map((o,i)=>({o,guide:o.home.clone(),free:[FREE_STAND_X+(i-3)*.17,o.home.z]})),
+    {o:rack,guide:rack.home.clone(),free:[-1.08,rack.home.z]},{o:tipWaste,guide:tipWaste.home.clone(),free:[-1.27,.76]}];
+  function layoutKit(free) {
+    pipetteKit.stand.position.x=free?FREE_STAND_X:guideStandX;
+    for(const {o,guide,free:spot} of kitPlaces) {
+      o.home.set(free?spot[0]:guide.x,guide.y,free?spot[1]:guide.z);
+      o.rest.copy(o.home);
+      if(o!==held) o.body.position.copy(o.home);
+    }
+  }
   const stirrer = item('rod','Vareta de vidre','rod',.94,.96,.69,.043,.33);
   cylinder(stirrer.body,0,.16,0,.011,.31,glass);
   cylinder(stirrer.body,0,.273,0,.017,.067,teal);
@@ -764,6 +779,7 @@ window.createFreeLab = ({canvas,T,room,tools,worktops,obstacles,options,centrifu
     enabled=active;
     world.visible=active;
     if(!freePractice&&held?.freeOnly) release();
+    layoutKit(freePractice);
     ext?.setActive(freePractice);
     keys.clear();touchKeys.clear();drag=null;
     if(!active) {

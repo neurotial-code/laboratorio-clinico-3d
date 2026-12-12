@@ -57,7 +57,11 @@ window.labChem = (() => {
     cuoh2:{name:'hidròxid de coure(II)',short:'Cu(OH)₂',color:0x62b4ea,k:1500,rho:3.37,aq:true,solid:true,solubility:0,molar:97.56,ppt:true},
     cu2o:{name:'òxid de coure(I)',short:'Cu₂O',color:0xb5482a,k:2500,rho:6,aq:true,solid:true,solubility:0,molar:143.09,ppt:true},
     onion:{name:'epidermis de ceba',color:0xf1ead2,k:3,rho:1,aq:true},
-    coag:{name:'proteïna coagulada',color:0xf6f3e6,k:900,rho:1.3,aq:true,solid:true,solubility:0,ppt:true}
+    coag:{name:'proteïna coagulada',color:0xf6f3e6,k:900,rho:1.3,aq:true,solid:true,solubility:0,ppt:true},
+    // Tampons de calibratge del pH-metre (colors habituals dels comercials: vermell, groc i blau). Pesen molt en una barreja.
+    buf4:{name:'tampó pH 4,01',color:0xe0402c,k:6,rho:1.01,aq:true,ph:4.01,buffer:60,calibrant:4.01},
+    buf7:{name:'tampó pH 7,00',color:0xf2c81f,k:6,rho:1.01,aq:true,ph:7,buffer:60,calibrant:7},
+    buf10:{name:'tampó pH 10,01',color:0x2f6fd6,k:6,rho:1.01,aq:true,ph:10.01,buffer:60,calibrant:10.01}
   };
   Object.assign(S.soap,{base:.0004});Object.assign(S.bleach,{base:.02});Object.assign(S.tap,{ph:7.6});
   Object.assign(S.blood,{ph:7.4,buffer:20});Object.assign(S.plasma,{ph:7.4,buffer:20});Object.assign(S.morange,{indicator:true});Object.assign(S.red,{dye:true,k:400});Object.assign(S.blue,{dye:true,k:400});
@@ -65,7 +69,7 @@ window.labChem = (() => {
   const rgb=hex=>[(hex>>16&255)/255,(hex>>8&255)/255,(hex&255)/255];
   const sum=parts=>Object.values(parts).reduce((a,b)=>a+b,0);
   const waterLike=parts=>(parts.water||0)+(parts.distilled||0)+(parts.tap||0)+(parts.saline||0);
-  const WATERY=['water','distilled','tap','saline','hcl','naoh','vinegar','h2o2','agno3','benedict','biuret','starch','albumin','yeast','yeastx','urine','hemolysate','plasma','blood','bleach'];
+  const WATERY=['water','distilled','tap','saline','hcl','naoh','vinegar','h2o2','agno3','benedict','biuret','starch','albumin','yeast','yeastx','urine','hemolysate','plasma','blood','bleach','buf4','buf7','buf10'];
   const solvent=parts=>WATERY.reduce((n,kind)=>n+(parts[kind]||0),0);       // tot el que dissol com l'aigua
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const molSolid=(parts,kind)=>(parts[kind]||0)/1000*S[kind].rho/S[kind].molar;

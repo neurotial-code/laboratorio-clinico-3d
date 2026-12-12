@@ -308,7 +308,9 @@ window.extendFreeLab = fx => {
   makeRack('tube',racks[0].at,[blood,blood,blood,blood,empty(G.testTube),empty(G.testTube),empty(G.testTube),null,null,null,null,null]);
   makeRack('tube',racks[1].at,[...Array(3).fill(empty(()=>G.falcon(15))),null,null,null,null,null,null,null,null,null]);
   makeRack('tube50',racks[2].at,[empty(()=>G.falcon(50)),empty(()=>G.falcon(50)),null]);
-  makeRack('micro',racks[3].at,[...Array(2).fill(empty(()=>G.eppendorf(.5))),...Array(3).fill(empty(()=>G.eppendorf(1.5))),...Array(2).fill(empty(()=>G.eppendorf(2))),...Array(11).fill(null)]);
+  // Gradeta d'Eppendorf: fila 1, sis tubs d'1,5 mL amb 1 mL de sang (mostra virtual); fila 2, sis d'1,5 mL buits per fer-hi alíquotes; fila 3, altres volums.
+  const bloodEpp=()=>makeVessel(G.eppendorf(1.5),off,{fill:pure('blood',1000)});
+  makeRack('micro',racks[3].at,[...Array(6).fill(bloodEpp),...Array(6).fill(empty(()=>G.eppendorf(1.5))),...Array(2).fill(empty(()=>G.eppendorf(.5))),...Array(2).fill(empty(()=>G.eppendorf(2))),null,null]);
   // Pipetes Pasteur i cubetes al final de la lleixa de dalt; pipetes graduades (estirades) i peres a la del mig.
   const topEnd=.05+[G.rack('tube'),G.rack('tube'),G.rack('tube50'),G.rack('micro')].reduce((n,spec)=>n+2*spec.r+.03,0);
   for(let i=0;i<2;i++) makeTool(G.pasteur(),shelfSpot(2,topEnd+.11,-.05+i*.06),facing);
@@ -329,7 +331,7 @@ window.extendFreeLab = fx => {
   bottle('wash-water-1','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-2.95,Y,3.14]);
   bottle('wash-ethanol-96','ethanol','Etanol 96 %','#c8283a','inflamable',{ethanol:.96,distilled:.04},[-2.74,Y,3.14]);
   bottle('wash-saline','distilled','Sèrum fisiològic','#2f9a63','NaCl 0,9 %',{distilled:.99583,nacl:.00417},[-2.53,Y,3.14]);
-  bottle('wash-water-2','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-.82,Y,.95]);
+  bottle('wash-water-2','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-.86,Y,.95]);
   // Garrafa d'aigua destil·lada amb aixeta (inesgotable).
   makeFixture('carboy','Garrafa d’aigua destil·lada · 10 L','carboy',[-2.2,Y,2.62],.17,.42,body=>{
     G.box(body,0,.03,0,.3,.06,.3,G.mats.grey);
@@ -347,11 +349,12 @@ window.extendFreeLab = fx => {
   for(let i=0;i<2;i++) makeVessel(G.weighBoat(),[-3.32+i*.17,Y,.95],{id:'boat-'+(i+1),open:true});
   makeTool(G.spatula(),[-2.96,Y,.97],{id:'spatula',tare:28});
   // Material de treball a la poiata central: un sol joc, agrupat (la resta és a la prestatgeria).
-  makeVessel(G.beaker(250),[-1.2,Y,.93],{id:'work-beaker'});
-  makeTool(G.rod(),[-1.02,Y,.98],{id:'glass-rod'});
-  makeTool(G.funnel(),[-.6,Y,.95],{id:'funnel',stand:true,tare:40});
-  makeTool(G.filterPack(),[-.42,Y,.98],{id:'filters'});
-  makeTool(G.marker(),[-.28,Y,1.0],{id:'marker'});
+  // A l'esquerra hi ha el suport de micropipetes i la caixa de puntes (free-lab, layoutKit).
+  makeVessel(G.beaker(250),[-.72,Y,.93],{id:'work-beaker'});
+  makeTool(G.rod(),[-.62,Y,.99],{id:'glass-rod'});
+  makeTool(G.funnel(),[-.5,Y,.95],{id:'funnel',stand:true,tare:40});
+  makeTool(G.filterPack(),[-.34,Y,.98],{id:'filters'});
+  makeTool(G.marker(),[-.24,Y,1.0],{id:'marker'});
   // Pica: flascons, sabó i paper.
   bottle('wash-water-sink','distilled','Aigua destil·lada','#2b6a8a','H₂O · flascó rentador',{distilled:1},[-4.24,Y,-3.42]);
   bottle('wash-ethanol-70','ethanol','Etanol 70 %','#e8742a','desinfectant · inflamable',{ethanol:.7,distilled:.3},[-4.07,Y,-3.42]);
@@ -455,7 +458,35 @@ window.extendFreeLab = fx => {
     const strip=G.box(body,0,.135,0,.012,.08,.002,new T.MeshStandardMaterial({color:0xf2ead0,roughness:.85}));strip.visible=false;
     const pad=G.box(body,0,.105,.0004,.012,.022,.0026,new T.MeshStandardMaterial({color:0xf2ead0,roughness:.85}));pad.visible=false;
     return {strip,pad};
-  }},[-.14,Y,.99],{id:'ph-strips',tare:25});
+  }},[-.13,Y,.99],{id:'ph-strips',tare:25});
+  // pH-metre de butxaca: elèctrode de vidre a la punta, pantalla pròpia i calibratge amb tampons (7,00 primer; després 4,01 o 10,01).
+  const penScreen=document.createElement('canvas');penScreen.width=192;penScreen.height=96;
+  const penTexture=new T.CanvasTexture(penScreen);penTexture.colorSpace=T.SRGBColorSpace;
+  function penShow(big,small='') {
+    const c=penScreen.getContext('2d');
+    c.fillStyle='#b9c6a2';c.fillRect(0,0,192,96);
+    c.fillStyle='#1b2216';c.textAlign='right';c.font='bold 56px monospace';c.fillText(big,186,60);
+    c.font='bold 22px sans-serif';c.fillText('pH',186,88);c.textAlign='left';c.fillText(small,8,88);
+    penTexture.needsUpdate=true;
+  }
+  const pen=makeTool({type:'phpen',r:.03,height:.21,name:'pH-metre de butxaca',build(body){
+    const shell=new T.MeshStandardMaterial({color:0x2b3d4f,roughness:.42});
+    G.box(body,0,.128,0,.046,.152,.026,shell);
+    G.box(body,0,.209,0,.036,.01,.02,shell);
+    const screen=new T.Mesh(new T.PlaneGeometry(.036,.018),new T.MeshBasicMaterial({map:penTexture,toneMapped:false}));
+    screen.position.set(0,.172,.0132);body.add(screen);
+    for(const x of [-.011,.011]) G.cyl(body,x,.138,.0133,.0055,.003,G.mats.grey).rotation.x=Math.PI/2;
+    G.cyl(body,0,.044,0,.012,.016,shell);
+    G.cyl(body,0,.022,0,.0062,.03,G.mats.glass);
+    G.put(body,new T.SphereGeometry(.0074,16,12),G.mats.glass,0,.007,0);
+    const cap=G.cyl(body,0,.03,0,.016,.06,new T.MeshPhysicalMaterial({color:0xd4dfe4,transparent:true,opacity:.6,roughness:.25}));
+    return {screen,cap};
+  }},[.03,Y,1.02],{id:'ph-pen',tare:60});
+  const resetPen=()=>{Object.assign(pen,{cal:[],reading:null,wetWith:null});penShow('--.--');};
+  resetPen();
+  // Tampons de calibratge en vasets de 50 mL (així no es contamina l'ampolla de reserva).
+  [['buf7','Tampó pH 7,00'],['buf4','Tampó pH 4,01'],['buf10','Tampó pH 10,01']]
+    .forEach(([kind,name],i)=>makeVessel(G.beaker(50),[.17+i*.12,Y,.99],{id:'buffer-'+kind.slice(3),name,fill:pure(kind,30000)}));
   const PLATE_Y=Y+.081, PLATE=[0,40,60,80,100,150];
   const plate=makeFixture('hotplate','Placa calefactora','hotplate',[-2.74,Y,2.66],.14,.09,body=>{
     G.box(body,0,.034,0,.25,.068,.27,G.mats.white);
@@ -1055,6 +1086,57 @@ window.extendFreeLab = fx => {
       api.events.push({type:'ph',id:o.id,value:p});
     }});
   }
+  // ——— pH-metre de butxaca ———
+  const penWater=o=>o?.type==='washbottle'&&Object.keys(o.layers.at(-1)?.parts||{}).every(k=>k==='distilled'||k==='water');
+  const calibrantOf=parts=>{const all=chem.sum(parts);for(const [kind,v] of Object.entries(parts)) if(chem.S[kind]?.calibrant&&v>all*.9) return chem.S[kind].calibrant;return null;};
+  const penFmt=v=>v.toFixed(2), penNum=v=>v.toFixed(2).replace('.',',');
+  function penVerb(o) {
+    if(penWater(o)) return 'Esbandeix l’elèctrode';
+    const liquid=topLiquid(o), c=liquid&&calibrantOf(liquid.parts);
+    return c!=null?'Calibra a pH '+penNum(c):'Mesura el pH';
+  }
+  function rinsePen(tool) {
+    tool.wetWith=null;
+    note('Elèctrode esbandit amb aigua destil·lada. Eixuga’l a tocs amb paper, sense fregar el bulb de vidre.');
+    fx.log('pH-metre de butxaca','Esbandeix','Elèctrode net.');
+    api.events.push({type:'phpen-rinse'});
+  }
+  function penDip(tool,o) {
+    if(penWater(o)) return rinsePen(tool);
+    if(o.infinite) return note('No fiquis l’elèctrode a l’ampolla de reserva: aboca’n una mica en un vas i mesura-hi.');
+    if(o.sealed) return note('Destapa el recipient (tecla C).');
+    const liquid=topLiquid(o);
+    if(!liquid||chem.solvent(liquid.parts)<=0) return note('Cal un líquid aquós per mesurar-ne el pH.');
+    if(o.type==='eppendorf'||total(o)<5000) return note('Hi ha massa poc líquid per submergir l’elèctrode (calen uns 5 mL). Per a volums petits, fes servir una tira de pH.');
+    if(tool.wetWith&&tool.wetWith!==o.id&&!warned.has('pen-rinse')) {warned.add('pen-rinse');note('Esbandeix l’elèctrode amb aigua destil·lada entre mostres: si no, arrossegues restes d’una a l’altra.');}
+    const calibrant=calibrantOf(liquid.parts), real=chem.pH(liquid.parts);
+    const calibrated=()=>tool.cal.includes(7)&&tool.cal.length>=2;
+    const shown=clamp(calibrated()?real+(Math.random()-.5)*.02:real*.955+.34+(Math.random()-.5)*.06,0,14);
+    const from=tool.reading??7;
+    start('probe',2600,{src:tool,dst:o,tick(p){
+      if(p<.2) return;
+      const k=Math.exp(-(p-.2)*6);
+      penShow(penFmt(shown+(from-shown)*k),p<.85?'~':'');
+    },end(){
+      tool.wetWith=o.id;tool.reading=shown;
+      if(calibrant!=null) {
+        if(!tool.cal.length&&calibrant!==7) {penShow('Err','CAL');return note('Comença sempre pel tampó de pH 7,00 i després passa al de 4,01 o al de 10,01.');}
+        if(!tool.cal.includes(calibrant)) tool.cal.push(calibrant);
+        tool.reading=calibrant;
+        const done=calibrated();
+        penShow(penFmt(calibrant),done?'CAL ✓':'CAL 1');
+        note(done?'Calibratge complet (pH '+tool.cal.map(v=>penNum(v)).join(' · ')+'). Esbandeix l’elèctrode i ja pots mesurar.'
+          :'Punt de pH 7,00 desat. Esbandeix l’elèctrode i continua amb el tampó de pH 4,01 (mostres àcides) o el de 10,01 (bàsiques).');
+        fx.log('pH-metre de butxaca','Calibratge','Punt de pH '+penNum(calibrant)+'.');
+        api.events.push({type:'phpen-cal',value:calibrant,calibrated:done});
+        return;
+      }
+      penShow(penFmt(shown),calibrated()?'CAL':'');
+      note('pH-metre: pH '+penNum(shown)+(calibrated()?'.':' · sense calibrar, lectura orientativa. Calibra’l amb els tampons de pH 7,00 i 4,01 o 10,01.'));
+      fx.log('pH-metre de butxaca','Mesura',o.name+' · pH '+penNum(shown)+(calibrated()?'':' (sense calibrar)')+'.');
+      api.events.push({type:'phpen',id:o.id,value:Number(shown.toFixed(2)),real:Number(real.toFixed(2)),calibrated:calibrated()});
+    }});
+  }
   function clearSlide(slide) {
     slide.layers=[];slide.cover=false;slide.smear=false;slide.dried=false;slide.wetAt=0;
     slide.bits.cover.visible=false;
@@ -1162,6 +1244,8 @@ window.extendFreeLab = fx => {
     if(o.type==='puddle') return t==='towel'?{text:'Eixuga el vessament',run(){o.body.visible=false;o.gone=true;o.volume=0;o.parts={};held.dirty=true;fx.log('Poiata','Eixuga','Vessament recollit amb paper.');}}:{text:'Agafa paper de mans per eixugar-ho',run(){note('Agafa paper del dispensador per eixugar el vessament.');}};
     if(t==='spatula'&&held.load&&(o.type==='bin-paper'||o.type==='bin-bio')) return {text:'Llença el sòlid que sobra',run(){held.load=null;drawLoad(held);note('Sòlid sobrant llençat. No es torna mai al pot original.');api.events.push({type:'discard',id:'spatula-load'});}};
     if(t==='phstrips'&&o.kind==='vessel'&&!o.infinite&&o.type!=='ownslide') return {text:'Mulla una tira de pH',run(){dipStrip(held,o);}};
+    if(t==='phpen'&&o.kind==='vessel'&&o.type!=='ownslide') return {text:penVerb(o),run(){penDip(held,o);}};
+    if(penWater(held)&&o.type==='phpen') return {text:'Esbandeix l’elèctrode',run(){rinsePen(o);}};
     if(o.type==='hotplate'&&held.kind==='vessel') {
       if(!['beaker','erlenmeyer','flask'].includes(held.type)) return {text:'A la placa, només vidre resistent',run(){note('A la placa calefactora només s’hi posa vidre resistent a la calor: un vas de precipitats o un matràs.');}};
       return {text:plate.load?'La placa ja està ocupada':'Posa’l sobre la placa',run(){
@@ -1380,6 +1464,11 @@ window.extendFreeLab = fx => {
       if(p>.2&&p<.8&&a.parts) {tipFrom.copy(mouth);tipFrom.y+=.08;showBeam(tipFrom,a.at,.006,a.parts,a.solid);} else beam.visible=false;
       return true;
     }
+    if(a&&a.kind==='probe'&&other?.body) {
+      other.body.getWorldPosition(mouth);mouth.y+=(other.surfaceY||.02)-.035+.16*(1-inOut);
+      body.position.lerp(mouth,.35);body.rotation.set(0,yaw,0);
+      return true;
+    }
     if(a&&a.kind==='dip'&&other?.body) {
       other.body.getWorldPosition(mouth);mouth.y+=(other.surfaceY||.02)-.1+.14*(1-inOut);
       body.position.lerp(mouth,.35);body.rotation.set(0,yaw,0);
@@ -1534,6 +1623,7 @@ window.extendFreeLab = fx => {
     if(object.type==='dustpan') return object.name+(object.debris?' · amb vidres trencats':'');
     if(object.type==='hotplate') return object.name+' · '+(plate.setting?plate.setting+' °C':'apagada')+(plate.heat>45?' · superfície calenta':'');
     if(object.type==='phstrips') return object.name+(object.reading!=null?' · última lectura: pH ≈ '+object.reading:'');
+    if(object.type==='phpen') return object.name+(object.cal.includes(7)&&object.cal.length>=2?' · calibrat (pH '+object.cal.map(v=>v.toFixed(2).replace('.',',')).join(' · ')+')':object.cal.length?' · calibratge a mitges':' · sense calibrar')+(object.reading!=null?' · última lectura: pH '+object.reading.toFixed(2).replace('.',','):'');
     if(object.type==='ownslide') return slideText(object);
     if(object.type==='funnel') return object.name+(object.filter?' · amb filtre de paper':' · sense filtre')+(object.residue>0?' · reté '+Object.entries(object.kept).map(([kind,volume])=>num(chem.grams(kind,volume),2)+' g de '+(chem.S[kind].short||chem.S[kind].name)).join(', '):'');
     if(object.kind==='vessel') {
@@ -1543,7 +1633,7 @@ window.extendFreeLab = fx => {
       const solid=object.layers.find(layer=>layer.solid), liquid=object.layers.filter(layer=>!layer.solid);
       const liquidVolume=liquid.reduce((n,layer)=>n+layer.volume,0);
       let text=object.name;
-      if(!volume) return text+' · buit'+(object.capped?object.sealed?' · tapat':' · destapat':'');
+      if(!volume) return text+' · buit'+(object.capped?object.sealed?' · tapat':' · destapat':'')+(object.sterile?' · estèril':'');
       if(liquidVolume) text+=' · '+amount(liquidVolume)+(object.nominal>=1000&&object.type!=='weighboat'?' / '+amount(object.nominal):'');
       if(liquid.length) text+=' · '+liquid.map(layer=>chem.describe(layer.parts)).join(' | ');
       if(solid) text+=' · '+num(chem.mass([solid]),3)+' g de '+chem.describe(solid.parts,true);
@@ -1608,6 +1698,8 @@ window.extendFreeLab = fx => {
     if(!object) charge=0;
     if(object?.temp>55&&!warned.has('hot')) {warned.add('hot');note('Compte: el vidre calent té el mateix aspecte que el fred. Deixa’l refredar o fes servir pinces.');}
     if(previous?.type==='phstrips') {previous.bits.strip.visible=false;previous.bits.pad.visible=false;}
+    if(previous?.type==='phpen'&&previous!==object) previous.bits.cap.visible=true;
+    if(object?.type==='phpen') object.bits.cap.visible=false;
   }
   function setActive(free) {
     active=free;
@@ -1651,6 +1743,7 @@ window.extendFreeLab = fx => {
       delete object.fallen;delete object.temp;delete object.settleAt;delete object.tilt;delete object.wave;delete object.place;delete object.sterile;object.reacted=null;object.dry=false;object.broken=false;object.debris=0;
       if(object.type==='ownslide') {if(object.installation) {fx.setHeld(object);fx.setHeld(null);}clearSlide(object);}
       if(object.type==='phstrips') {object.reading=null;object.bits.strip.visible=false;object.bits.pad.visible=false;}
+      if(object.type==='phpen') {resetPen();object.bits.cap.visible=true;}
       if(object.bits.debris) object.bits.debris.visible=false;
       if(object.onVessel) liftFunnel(object);
       if(object.pump) detachPump(object);

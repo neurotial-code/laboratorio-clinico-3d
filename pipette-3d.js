@@ -150,5 +150,5 @@ window.buildPipetteKit = ({T,item,mesh,box,cylinder,opaque,sign,world}) => {
     discarded.position.y=.32-.20*progress*progress;
     discarded.rotation.z=progress*.4;
   };
-  return {rack,waste};
+  return {rack,waste,stand};
 };

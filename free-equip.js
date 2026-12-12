@@ -178,8 +178,25 @@ window.labFreeEquip = ({T,fx,chem,h}) => {
   }
 
   // ——— Autoclau: esterilitza el material propi deixat a la cambra ———
+  // Cicle amb durades reals (autoclau de laboratori de sobretaula): purga, escalfament, meseta, despressurització i assecat.
+  // 121 °C: 20 min de meseta (~57 min en total) · 134 °C: 5 min de meseta (~44 min). Les dades són de referència, no d'un model concret.
   let cycle=null;
-  const PHASES=[[0,'PURGA D’AIRE'],[1500,'ESCALFANT'],[3200,'ESTERILITZANT'],[6500,'ASSECANT'],[9000,null]];
+  const PROGRAMS={
+    121:[['PURGA',4,20,100],['ESCALFANT',12,100,121],['ESTERILITZANT',20,121,121],['DESPRESSURITZANT',6,121,100],['ASSECANT',15,100,80]],
+    134:[['PURGA',4,20,100],['ESCALFANT',14,100,134],['ESTERILITZANT',5,134,134],['DESPRESSURITZANT',6,134,100],['ASSECANT',15,100,80]]
+  };
+  // Pressió manomètrica del vapor saturat (equació d'Antoine per a l'aigua): 121 °C ≈ 1,0 bar · 134 °C ≈ 2,0 bar.
+  const gauge=t=>Math.max(0,Math.pow(10,8.14019-1810.94/(244.485+t))/750.06-1.013);
+  const clock=s=>{s=Math.max(0,Math.ceil(s));const m=Math.floor(s/60);return m+':'+String(s%60).padStart(2,'0');};
+  function cycleState(c,t) {
+    let start=0;
+    for(const [name,min,from,to] of c.program) {
+      const length=min*60000;
+      if(t<start+length) {const k=(t-start)/length;return {name,temperature:from+(to-from)*k,left:(c.length-t)/1000};}
+      start+=length;
+    }
+    return null;
+  }
   function autoclave(key,api,st) {
     const held=api.held;
     if(cycle) return false;                                         // el bloqueig del cicle ja el gestiona l'equip
@@ -199,12 +216,15 @@ window.labFreeEquip = ({T,fx,chem,h}) => {
     if(api.open()) {h.note('Tanca la porta abans d’iniciar el cicle.');return true;}
     if(!api.state.temperatureSelected) {h.note('Selecciona abans el programa: 121 °C o 134 °C.');return true;}
     if(!api.state.ownWater) {h.note('Comprova abans el nivell d’aigua del dipòsit (AIGUA).');return true;}
-    const temperature=parseInt(api.value.temperature,10)||121;
+    const temperature=parseInt(api.value.temperature,10)===134?134:121;
     if(loads.some(o=>own(o)&&(liquidParts(o).ethanol||0)>h.total(o)*.1)) once('auto-ethanol','Compte: els líquids inflamables com l’etanol no s’autoclaven. S’evaporaran dins la cambra.');
-    cycle={api,st,start:performance.now(),phase:-1,temperature};
-    api.state.busyUntil=Date.now()+9000;
+    const program=PROGRAMS[temperature], length=program.reduce((n,[, min])=>n+min*60000,0);
+    cycle={api,st,start:performance.now(),phase:-1,temperature,program,length,shown:''};
+    api.state.busyUntil=Infinity;                                   // la porta es desbloqueja quan acaba el cicle (autoclaveFinish)
     st.led(true);
-    h.log('Autoclau','Cicle',temperature+' °C · '+loads.length+' a la cambra.');
+    const hold=program.find(([name])=>name==='ESTERILITZANT')[1];
+    h.note('Cicle iniciat: uns '+Math.round(length/60000)+' min ('+hold+' min a '+temperature+' °C, més escalfament, despressurització i assecat). La porta queda bloquejada; mentrestant pots seguir treballant.');
+    h.log('Autoclau','Cicle',temperature+' °C · '+hold+' min de meseta · '+Math.round(length/60000)+' min en total · '+loads.length+' a la cambra.');
     return true;
   }
   function sterilise(o,temperature) {
@@ -238,6 +258,7 @@ window.labFreeEquip = ({T,fx,chem,h}) => {
   function autoclaveFinish() {
     const c=cycle;
     cycle=null;
+    c.api.state.busyUntil=0;
     c.st.led(false);c.st.read(c.api,'CICLE COMPLET');
     const ids=[];
     for(const load of placed('autoclave')) for(const item of [load,...(load.slotItems||[]).filter(Boolean)]) {sterilise(item,c.temperature);ids.push(item.id);}
@@ -291,13 +312,13 @@ window.labFreeEquip = ({T,fx,chem,h}) => {
   }
   function update(now) {
     if(cycle) {
-      const t=now-cycle.start;
-      let phase=0;
-      while(phase<PHASES.length-1&&t>=PHASES[phase+1][0]) phase++;
-      if(phase!==cycle.phase) {
-        cycle.phase=phase;
-        if(PHASES[phase][1]) cycle.st.read(cycle.api,(phase===2?cycle.temperature+' °C · ':'')+PHASES[phase][1]);
-        else autoclaveFinish();
+      const state=cycleState(cycle,now-cycle.start);
+      if(!state) autoclaveFinish();
+      else {
+        const temperature=Math.round(state.temperature), pressure=gauge(state.temperature);
+        const text=state.name+' · '+temperature+' °C'+(pressure>.05?' · '+fmt(pressure,1)+' bar':'')+' · '+clock(state.left);
+        if(text!==cycle.shown) {cycle.shown=text;cycle.st.read(cycle.api,text);}
+        cycle.now=state;
       }
     }
     if(gel.timer&&now>=gel.timer.at) gelFinish();
@@ -308,5 +329,5 @@ window.labFreeEquip = ({T,fx,chem,h}) => {
     gel.wells={};gelDraw(false);
     warned.clear();
   }
-  return {station,fridge,update,reset,inHood,placed,gel,finish(){if(cycle) cycle.start=-1e9;if(gel.timer) gel.timer.at=0;update(performance.now());}};
+  return {station,fridge,update,reset,inHood,placed,gel,cycle:()=>cycle&&{temperature:cycle.temperature,length:cycle.length,...cycle.now},finish(){if(cycle) cycle.start=-1e9;if(gel.timer) gel.timer.at=0;update(performance.now());}};
 };

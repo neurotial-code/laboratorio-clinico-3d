@@ -83,7 +83,7 @@ window.createFreeUI = ({viewport,scene,exit,notebook,panel,shot,device}) => {
     ['Vidre',['beaker','cylinder','flask','erlenmeyer','funnel','stirrod','owncuvette']],
     ['Tubs i gradetes',['testtube','bloodtube','falcon','eppendorf','rack']],
     ['Pipetes',['pipette','pasteur','serological','pump']],
-    ['Reactius i aigua',['washbottle','dropper','solidjar','carboy','immersion-oil','phstrips']],
+    ['Reactius i aigua',['washbottle','dropper','solidjar','carboy','immersion-oil','phstrips','phpen']],
     ['Pesada',['weighboat','spatula']],
     ['Microscòpia',['scope-slide','ownslide','slides-new','onion','coverslips','lenspaper']],
     ['Protecció i higiene',['coat','goggles','gloves','paper','soap']],
